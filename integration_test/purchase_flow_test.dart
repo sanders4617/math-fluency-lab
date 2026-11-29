@@ -1,0 +1,126 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:math_fluency_lab/main.dart';
+import 'package:math_fluency_lab/parent_pin.dart';
+import 'package:math_fluency_lab/purchase.dart';
+
+import 'learner_defaults_test.dart' show IsolatedPreferences;
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'Parent purchase preview unlocks paid practice without changing a draft',
+    (tester) async {
+      final preferences = IsolatedPreferences();
+      addTearDown(() async {
+        for (final key in [
+          'practice_record',
+          ParentCredentials.key,
+          PreviewStore.key,
+        ]) {
+          await preferences.delegate.remove(preferences.testKey(key));
+        }
+      });
+      await preferences.delegate.remove(preferences.testKey(PreviewStore.key));
+      await preferences.setString(
+        'practice_record',
+        jsonEncode({
+          'learner': 'Ryder',
+          'topic': 'multiplication',
+          'selfPaced': false,
+          'history': [],
+        }),
+      );
+      final credentials = ParentCredentials(preferences);
+      await credentials.replace('741586', credentials.recoveryCode());
+
+      Future<void> waitFor(String label) async {
+        for (var i = 0; i < 160; i++) {
+          if (find.text(label).evaluate().isNotEmpty) return;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await tester.pump();
+        }
+        expect(find.text(label), findsOneWidget);
+      }
+
+      Future<void> tap(String label) async {
+        await waitFor(label);
+        final finder = find.text(label).last;
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> unlock() async {
+        await waitFor('Enter Parent PIN');
+        final field = find.byType(TextField);
+        await tester.enterText(field, '741586');
+        await tester.pumpAndSettle();
+        tester.widget<TextField>(field).controller!.text = '741586';
+        await tap('Continue');
+      }
+
+      await tester.pumpWidget(FluencyApp(preferences: preferences));
+      await tap('Change Practice');
+      await tap('Length');
+      expect(find.text('10 minutes'), findsNothing);
+      await tap('At your pace');
+      expect(find.text(r'$9.99'), findsNothing);
+      await tap('Parent options');
+      await unlock();
+      await tap('Range');
+      await tap('2s through 12s');
+      await waitFor(r'$9.99');
+      await tap('Buy Full Access');
+      await tap('Cancel purchase');
+      await tap('Buy Full Access');
+      await tap('Fail purchase');
+      await waitFor('The purchase couldn’t be completed. Try again.');
+      await tap('Restore Purchase');
+      await tap('Fail restore check');
+      await waitFor('Couldn’t check your purchase. Try again.');
+      await tap('Restore Purchase');
+      await tap('No purchase found');
+      await waitFor(
+        'No purchase found. Check that you’re using the Apple Account used to buy full access.',
+      );
+      await tap('Buy Full Access');
+      await tap('Keep purchase pending');
+      await waitFor(
+        'Purchase pending. You can keep using starter practice while you wait.',
+      );
+      expect(find.text('Buy Full Access'), findsNothing);
+      await tap('Continue Free');
+      await waitFor('At your pace');
+      await tap('Range');
+      await tap('2s through 12s');
+      await tap('Simulate pending update');
+      await tap('Approve pending purchase');
+      await waitFor('Full access is ready.');
+      await tap('Restore Purchase');
+      await tap('Find existing purchase');
+      await waitFor('Your purchase is already active.');
+      await tap('Done');
+      await waitFor('2s through 5s');
+      await waitFor('At your pace');
+      await tap('Range');
+      await tap('2s through 12s');
+      await tap('Length');
+      await tap('10 minutes');
+      await tap('Start Practice');
+      await tap('1');
+      await tap('Submit');
+      final record =
+          jsonDecode((await preferences.getString('practice_record'))!) as Map;
+      expect(record['pending']['minutes'], 10);
+      expect(record['pending']['range'], 2);
+      expect(record['learners'][0]['tenMinutes'], isFalse);
+      expect(record['learners'][0]['ranges'], isEmpty);
+      expect((await PreviewStore(preferences).read()).full, isTrue);
+    },
+  );
+}
