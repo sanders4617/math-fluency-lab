@@ -8,6 +8,12 @@ enum Topic {
 
   const Topic(this.label, this.starterRange);
   final String label, starterRange;
+  bool get supportsTableSelection => this == multiplication || this == division;
+  String tablesLabel(Set<int> tables) {
+    final sorted = tables.toList()..sort();
+    return 'Tables: ${sorted.join(', ')}';
+  }
+
   List<String> get ranges => switch (this) {
     addition => [starterRange, 'Answers up to 20', 'Answers up to 100'],
     subtraction => [
@@ -29,6 +35,7 @@ class Learner {
     this.selfPaced = false,
     this.tenMinutes = false,
     this.ranges = const {},
+    this.tables = const {},
     this.history = const [],
   });
 
@@ -37,6 +44,11 @@ class Learner {
   final bool selfPaced;
   final bool tenMinutes;
   final Map<String, int> ranges;
+  final Map<String, List<int>> tables;
+  Set<int> tablesFor(Topic focus) =>
+      (tables[focus.name] ?? [])
+          .where((table) => table >= 2 && table <= 12)
+          .toSet();
   int rangeFor(Topic focus) => (ranges[focus.name] ?? 0).clamp(0, 2);
   final List<Map<String, dynamic>> history;
 
@@ -53,6 +65,9 @@ class Learner {
       selfPaced: json['selfPaced'] as bool,
       tenMinutes: json['tenMinutes'] == true,
       ranges: Map<String, int>.from(json['ranges'] as Map? ?? {}),
+      tables: (json['tables'] as Map<String, dynamic>? ?? {}).map(
+        (key, value) => MapEntry(key, (value as List).cast<int>()),
+      ),
       history: (json['history'] as List).cast<Map<String, dynamic>>(),
     );
   }
@@ -65,6 +80,7 @@ class Learner {
     'selfPaced': selfPaced,
     'tenMinutes': tenMinutes,
     'ranges': ranges,
+    'tables': tables,
     'history': history,
   };
 
@@ -74,6 +90,7 @@ class Learner {
     bool? selfPaced,
     bool? tenMinutes,
     Map<String, int>? ranges,
+    Map<String, List<int>>? tables,
     List<Map<String, dynamic>>? history,
   }) => Learner(
     id: id,
@@ -83,6 +100,7 @@ class Learner {
     selfPaced: selfPaced ?? this.selfPaced,
     tenMinutes: tenMinutes ?? this.tenMinutes,
     ranges: ranges ?? this.ranges,
+    tables: tables ?? this.tables,
     history: history ?? this.history,
   );
 }
@@ -402,6 +420,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     T selected,
     Learner Function(T) change, {
     Set<T> locked = const {},
+    Future<Learner?> Function(T)? custom,
   }) async {
     if (busy) return;
     final value = await showDialog<T>(
@@ -445,7 +464,8 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
       status = null;
     });
     try {
-      await widget.save(change(value));
+      final next = custom == null ? change(value) : await custom(value);
+      if (next != null && mounted) await widget.save(next);
     } catch (_) {
       if (mounted) {
         setState(() => status = 'Couldn’t save this change. Try again.');
@@ -453,6 +473,61 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<Learner?> chooseTables(Learner learner) async {
+    final chosen = learner.tablesFor(learner.topic);
+    final selection = await showDialog<List<int>>(
+      context: context,
+      builder:
+          (context) => StatefulBuilder(
+            builder:
+                (context, update) => AlertDialog(
+                  title: const Text('Choose tables'),
+                  content: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var table = 2; table <= 12; table++)
+                          FilterChip(
+                            label: Text('$table'),
+                            selected: chosen.contains(table),
+                            onSelected:
+                                (selected) => update(() {
+                                  if (selected) {
+                                    chosen.add(table);
+                                  } else {
+                                    chosen.remove(table);
+                                  }
+                                }),
+                          ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed:
+                          chosen.isEmpty
+                              ? null
+                              : () => Navigator.pop(
+                                context,
+                                chosen.toList()..sort(),
+                              ),
+                      child: const Text('Use tables'),
+                    ),
+                  ],
+                ),
+          ),
+    );
+    if (selection == null) return null;
+    return learner.copyWith(
+      tables: {...learner.tables, learner.topic.name: selection},
+    );
   }
 
   Future<void> reset(Learner learner) async {
@@ -473,6 +548,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                     selfPaced: false,
                     tenMinutes: false,
                     ranges: {},
+                    tables: {},
                   ),
                 ),
           ),
@@ -499,6 +575,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     final full = widget.fullAccess?.call() ?? false;
     final canOfferPaid = widget.onUpgrade != null;
     final range = full ? learner.rangeFor(learner.topic) : 0;
+    final tables = full ? learner.tablesFor(learner.topic) : <int>{};
     final minutes =
         learner.selfPaced
             ? 0
@@ -537,7 +614,11 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Range'),
-          subtitle: Text(learner.topic.ranges[range]),
+          subtitle: Text(
+            tables.isEmpty
+                ? learner.topic.ranges[range]
+                : learner.topic.tablesLabel(tables),
+          ),
           trailing:
               full || canOfferPaid ? const Icon(Icons.chevron_right) : null,
           onTap:
@@ -548,12 +629,26 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                     {
                       for (var i = 0; i < learner.topic.ranges.length; i++)
                         i: learner.topic.ranges[i],
+                      if (learner.topic.supportsTableSelection)
+                        3: 'Choose tables',
                     },
-                    range,
+                    tables.isEmpty ? range : -1,
                     (value) => learner.copyWith(
                       ranges: {...learner.ranges, learner.topic.name: value},
                     ),
-                    locked: full ? const {} : const {1, 2},
+                    locked: full ? const {} : const {1, 2, 3},
+                    custom:
+                        (value) async =>
+                            value == 3
+                                ? chooseTables(learner)
+                                : learner.copyWith(
+                                  ranges: {
+                                    ...learner.ranges,
+                                    learner.topic.name: value,
+                                  },
+                                  tables: {...learner.tables}
+                                    ..remove(learner.topic.name),
+                                ),
                   ),
         ),
         const Divider(height: 1),
@@ -587,7 +682,8 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
             (learner.topic != learner.startingTopic ||
                 learner.selfPaced ||
                 learner.tenMinutes ||
-                learner.ranges.values.any((value) => value != 0)))
+                learner.ranges.values.any((value) => value != 0) ||
+                learner.tables.isNotEmpty))
           Padding(
             padding: const EdgeInsets.only(top: 16),
             child: TextButton(

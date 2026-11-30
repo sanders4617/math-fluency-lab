@@ -8,6 +8,29 @@ Map<String, dynamic> session(List<Map<String, dynamic>> attempts) => {
 };
 
 void main() {
+  test('A later day is distinguished from a same-day correction', () {
+    Map<String, dynamic> dated(int day, bool correct) => {
+      ...session([
+        {'prompt': '7 × 8', 'correct': correct},
+      ]),
+      'date': '2026-11-${day.toString().padLeft(2, '0')}T10:00:00',
+    };
+    final prior = [dated(28, false), dated(28, true)];
+    final before = ProgressReport(
+      prior,
+      'multiplication',
+      now: DateTime(2026, 11, 29),
+    );
+    expect(before.laterRecall, isEmpty);
+    expect(before.reviewExamples, ['7 × 8']);
+    final after = ProgressReport(
+      [...prior, dated(29, true)],
+      'multiplication',
+      now: DateTime(2026, 11, 29),
+    );
+    expect(after.laterRecall, ['7 × 8']);
+  });
+
   test('Review prioritizes repeated misses over slow and isolated misses', () {
     final history = [
       session([

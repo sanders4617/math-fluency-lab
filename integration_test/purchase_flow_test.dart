@@ -73,7 +73,7 @@ void main() {
       await tap('Parent options');
       await unlock();
       await tap('Range');
-      await tap('2s through 12s');
+      await tap('Choose tables');
       await waitFor(r'$9.99');
       await tap('Buy Full Access');
       await tap('Cancel purchase');
@@ -97,7 +97,7 @@ void main() {
       await tap('Continue Free');
       await waitFor('At your pace');
       await tap('Range');
-      await tap('2s through 12s');
+      await tap('Choose tables');
       await tap('Simulate pending update');
       await tap('Approve pending purchase');
       await waitFor('Full access is ready.');
@@ -108,7 +108,11 @@ void main() {
       await waitFor('2s through 5s');
       await waitFor('At your pace');
       await tap('Range');
-      await tap('2s through 12s');
+      await tap('Choose tables');
+      await tap('7');
+      await tap('8');
+      await tap('Use tables');
+      await waitFor('Tables: 7, 8');
       await tap('Length');
       await tap('10 minutes');
       await tap('Start Practice');
@@ -117,9 +121,12 @@ void main() {
       final record =
           jsonDecode((await preferences.getString('practice_record'))!) as Map;
       expect(record['pending']['minutes'], 10);
-      expect(record['pending']['range'], 2);
+      expect(record['pending']['tables'], unorderedEquals([7, 8]));
+      final prompt = record['pending']['attempts'][0]['prompt'] as String;
+      expect(prompt, matches(RegExp(r'^[78] × ')));
       expect(record['learners'][0]['tenMinutes'], isFalse);
       expect(record['learners'][0]['ranges'], isEmpty);
+      expect(record['learners'][0]['tables'], isEmpty);
       expect((await PreviewStore(preferences).read()).full, isTrue);
     },
   );

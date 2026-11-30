@@ -6,19 +6,28 @@ class ProgressReport {
     String topic, {
     bool Function(String)? includes,
     this.poolSize,
+    DateTime? now,
   }) : recent =
            history.reversed
                .where((entry) => entry['topic'] == topic)
                .take(3)
                .toList() {
     final byFact = <String, List<List<Map<String, dynamic>>>>{};
+    final days = <String, Map<DateTime, List<bool>>>{};
+    final today = _day(now ?? DateTime.now());
     for (final session in history.where((entry) => entry['topic'] == topic)) {
+      final date = DateTime.tryParse(session['date'] as String? ?? '');
       final facts = <String, List<Map<String, dynamic>>>{};
       for (final raw in session['attempts'] as List) {
         final attempt = Map<String, dynamic>.from(raw as Map);
         final prompt = attempt['prompt'] as String;
         if (includes?.call(prompt) ?? true) {
           (facts[prompt] ??= []).add(attempt);
+          if (date != null) {
+            ((days[prompt] ??= {})[_day(date)] ??= []).add(
+              attempt['correct'] == true,
+            );
+          }
         }
       }
       for (final entry in facts.entries) {
@@ -29,6 +38,7 @@ class ProgressReport {
     practiced = byFact.length;
     final slow = <String, double>{};
     final recentMisses = <String>[];
+    final due = <String>[];
     for (final entry in byFact.entries) {
       final sessions = entry.value;
       final latest = sessions
@@ -39,6 +49,20 @@ class ProgressReport {
       final misses =
           latest.where((attempt) => attempt['correct'] == false).length;
       final timings = _correctTimes(latest.toList());
+      final factDays = days[entry.key];
+      if (factDays != null && factDays.isNotEmpty) {
+        final ordered = factDays.keys.toList()..sort();
+        final lastDay = ordered.last;
+        final lastAnswers = factDays[lastDay]!;
+        if (ordered.length >= 2 &&
+            lastAnswers.first &&
+            factDays[ordered[ordered.length - 2]]!.contains(false)) {
+          laterRecall.add(entry.key);
+        }
+        if (lastDay.isBefore(today) && lastAnswers.contains(false)) {
+          due.add(entry.key);
+        }
+      }
       if (latest.length >= 2 &&
           latest.every((item) => item['correct'] == true)) {
         familiar.add(entry.key);
@@ -87,10 +111,18 @@ class ProgressReport {
             '$oldAccuracy of $size → $newAccuracy of $size correct';
       }
     }
-    review.addAll(
-      slow.keys.toList()..sort((a, b) => slow[b]!.compareTo(slow[a]!)),
-    );
-    review.addAll(recentMisses);
+    for (final fact in due) {
+      if (!review.contains(fact)) {
+        review.add(fact);
+        reasons[fact] = 'due for another check after a miss on an earlier day';
+      }
+    }
+    for (final fact in [
+      ...slow.keys.toList()..sort((a, b) => slow[b]!.compareTo(slow[a]!)),
+      ...recentMisses,
+    ]) {
+      if (!review.contains(fact)) review.add(fact);
+    }
     for (final entry in byFact.entries) {
       counts[entry.key] = entry.value.fold(
         0,
@@ -104,10 +136,15 @@ class ProgressReport {
   final reasons = <String, String>{}, evidence = <String, String>{};
   final counts = <String, int>{};
   final familiar = <String>{};
+  final laterRecall = <String>[];
   final int? poolSize;
   late final int practiced;
   late final bool hasHistory;
   bool hasComparison = false;
+  static DateTime _day(DateTime timestamp) {
+    final local = timestamp.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
 
   static List<int> _correctTimes(List<Map<String, dynamic>> attempts) => [
     for (final attempt in attempts)
@@ -203,12 +240,6 @@ class _ParentProgressState extends State<ParentProgress> {
           Text(topicLabel),
         if (widget.rangeFor != null) Text(widget.rangeFor!(topic)),
         const SizedBox(height: 24),
-        if (report.hasHistory && report.poolSize != null) ...[
-          Text(
-            'Practiced ${report.practiced} of ${report.poolSize} facts in this range.',
-          ),
-          const SizedBox(height: 16),
-        ],
         if (!report.hasHistory) ...[
           heading(context, 'No practice yet.'),
           const Text('After the first session, you’ll see how it went here.'),
@@ -233,6 +264,12 @@ class _ParentProgressState extends State<ParentProgress> {
             ))
               Text('$fact: ${report.evidence[fact]}'),
           ],
+        ] else if (report.laterRecall.isNotEmpty) ...[
+          heading(context, 'Remembered on a later day'),
+          for (final fact in report.laterRecall.take(2))
+            Text(
+              '$fact: missed on an earlier day, then correct on the first try.',
+            ),
         ] else ...[
           heading(
             context,
@@ -244,6 +281,7 @@ class _ParentProgressState extends State<ParentProgress> {
         if (report.hasHistory &&
             report.quicker.isEmpty &&
             report.consistent.isEmpty &&
+            report.laterRecall.isEmpty &&
             report.recent.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
@@ -270,6 +308,14 @@ class _ParentProgressState extends State<ParentProgress> {
                   : () => widget.onStartTopic!(topic),
           child: const Text('Start Recommended Practice'),
         ),
+        if (report.hasHistory && report.poolSize != null) ...[
+          const SizedBox(height: 20),
+          Text(
+            report.poolSize! > 200
+                ? 'Practiced ${report.practiced} different facts in this range.'
+                : 'Practiced ${report.practiced} of ${report.poolSize} facts in this range.',
+          ),
+        ],
         if (report.recent.isNotEmpty) ...[
           const SizedBox(height: 24),
           heading(context, 'Recent practice'),

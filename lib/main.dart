@@ -11,6 +11,7 @@ import 'parent_pin.dart';
 import 'parent_progress.dart';
 import 'parent_settings.dart';
 import 'purchase.dart';
+import 'practice_keypad.dart';
 
 export 'learners.dart' show Topic;
 
@@ -142,6 +143,7 @@ class _PracticeFlowState extends State<PracticeFlow>
   Duration problemStarted = Duration.zero;
   bool timingEligible = true;
   int range = 0, minutes = 5;
+  Set<int> selectedTables = {};
   Duration get length => Duration(minutes: minutes);
   String get lengthLabel => selfPaced ? 'At your pace' : '$minutes minutes';
   List<(String, int)> sessionPool = [];
@@ -149,13 +151,35 @@ class _PracticeFlowState extends State<PracticeFlow>
   Map<String, (String, int)> sessionFacts = {};
   List<String> sessionReview = [];
 
-  ProgressReport reportFor(Topic focus, int selectedRange) => ProgressReport(
+  bool inTables(Topic focus, String prompt, Set<int> tables) =>
+      tables.isEmpty ||
+      tables.contains(
+        int.tryParse(
+          focus == Topic.division
+              ? prompt.split(' ').last
+              : prompt.split(' ').first,
+        ),
+      );
+
+  ProgressReport reportFor(
+    Topic focus,
+    int selectedRange, {
+    Set<int> tables = const {},
+  }) => ProgressReport(
     history,
     focus.name,
-    includes: (prompt) => focus.includes(prompt, selectedRange),
-    poolSize: focus.poolSize(selectedRange),
+    includes:
+        (prompt) =>
+            focus.includes(prompt, tables.isEmpty ? selectedRange : 2) &&
+            inTables(focus, prompt, tables),
+    poolSize:
+        tables.isEmpty ? focus.poolSize(selectedRange) : tables.length * 12,
   );
-  ProgressReport get report => reportFor(topic, range);
+  ProgressReport get report => reportFor(topic, range, tables: selectedTables);
+  Set<int> tablesFor(Topic focus) =>
+      access.full && focus.supportsTableSelection
+          ? currentLearner?.tablesFor(focus) ?? {}
+          : {};
   int rangeFor(Topic focus) =>
       access.full ? currentLearner?.rangeFor(focus) ?? 0 : 0;
 
@@ -180,6 +204,10 @@ class _PracticeFlowState extends State<PracticeFlow>
     selfPaced = active?.selfPaced ?? false;
     minutes = access.full && (active?.tenMinutes ?? false) ? 10 : 5;
     range = access.full ? active?.rangeFor(topic) ?? 0 : 0;
+    selectedTables =
+        access.full && topic.supportsTableSelection
+            ? active?.tablesFor(topic) ?? {}
+            : {};
     history
       ..clear()
       ..addAll(active?.history ?? []);
@@ -250,7 +278,12 @@ class _PracticeFlowState extends State<PracticeFlow>
   void preparePractice() {
     final recommendation = report;
     sessionReview = recommendation.reviewExamples;
-    sessionPool = topic.pool(range)..shuffle(random);
+    sessionPool =
+        topic
+            .pool(selectedTables.isEmpty ? range : 2)
+            .where((fact) => inTables(topic, fact.$1, selectedTables))
+            .toList()
+          ..shuffle(random);
     sessionFacts = {for (final fact in sessionPool) fact.$1: fact};
     sessionPool.sort(
       (a, b) => (recommendation.counts[a.$1] ?? 0).compareTo(
@@ -269,6 +302,18 @@ class _PracticeFlowState extends State<PracticeFlow>
       if (submitted.contains(prompt) || prompt == previous) continue;
       final fact = sessionFacts[prompt];
       if (fact != null) return fact;
+    }
+    for (final prompt in sessionReview) {
+      final previousAttempts = [
+        for (var i = 0; i < attempts.length; i++)
+          if (attempts[i]['prompt'] == prompt) i,
+      ];
+      if (previousAttempts.length == 1 &&
+          attempts.length - previousAttempts.single >= 4 &&
+          prompt != previous) {
+        final fact = sessionFacts[prompt];
+        if (fact != null) return fact;
+      }
     }
     bool unplayed((String, int) item) =>
         item.$1 != previous && !submitted.contains(item.$1);
@@ -332,6 +377,8 @@ class _PracticeFlowState extends State<PracticeFlow>
           selfPaced = pending['selfPaced'] as bool? ?? selfPaced;
           minutes = pending['minutes'] as int? ?? minutes;
           range = pending['range'] as int? ?? range;
+          selectedTables =
+              (pending['tables'] as List? ?? []).cast<int>().toSet();
           history.add(recovered);
           partial = true;
           screen = Screen.result;
@@ -375,6 +422,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     'selfPaced': selfPaced,
     'minutes': minutes,
     'range': range,
+    'tables': selectedTables.toList(),
     'seconds': activeTime.elapsed.inSeconds,
     'partial': early,
     'attempts': List.of(attempts),
@@ -413,6 +461,10 @@ class _PracticeFlowState extends State<PracticeFlow>
         selfPaced = override.selfPaced;
         minutes = verified && access.full && override.tenMinutes ? 10 : 5;
         range = verified && access.full ? override.rangeFor(topic) : 0;
+        selectedTables =
+            verified && access.full && topic.supportsTableSelection
+                ? override.tablesFor(topic)
+                : {};
       }
       draft = originalDraft = null;
       busy = false;
@@ -531,11 +583,18 @@ class _PracticeFlowState extends State<PracticeFlow>
                       },
                       reportFor: (name) {
                         final focus = Topic.values.byName(name);
-                        return reportFor(focus, rangeFor(focus));
+                        return reportFor(
+                          focus,
+                          rangeFor(focus),
+                          tables: tablesFor(focus),
+                        );
                       },
                       rangeFor: (name) {
                         final focus = Topic.values.byName(name);
-                        return focus.ranges[rangeFor(focus)];
+                        final tables = tablesFor(focus);
+                        return tables.isEmpty
+                            ? focus.ranges[rangeFor(focus)]
+                            : focus.tablesLabel(tables);
                       },
                       onStartTopic: (name) {
                         progressChoice = currentLearner?.copyWith(
@@ -850,14 +909,25 @@ class _PracticeFlowState extends State<PracticeFlow>
         final example =
             observed.entries.where((item) => item.value >= 2).firstOrNull ??
             observed.entries.firstOrNull;
+        final remembered =
+            report.laterRecall.where(observed.containsKey).firstOrNull;
         final nextTopic = currentLearner?.topic ?? topic;
-        final next = reportFor(nextTopic, rangeFor(nextTopic));
+        final next = reportFor(
+          nextTopic,
+          rangeFor(nextTopic),
+          tables: tablesFor(nextTopic),
+        );
         return [
           title(partial ? 'Practice ended early' : 'Practice complete'),
           Text('${topic.label} · $lengthLabel'),
           gap(24),
           Text('${correctCount(attempts)} of ${attempts.length} correct'),
-          if (example != null) ...[
+          if (remembered != null) ...[
+            gap(16),
+            Text(
+              '$remembered: missed on an earlier day, then correct on the first try.',
+            ),
+          ] else if (example != null) ...[
             gap(16),
             Text(
               example.value == 1
@@ -928,56 +998,41 @@ class _PracticeFlowState extends State<PracticeFlow>
           ),
           gap(8),
           Center(
-            child: Semantics(liveRegion: true, child: Text(feedback ?? ' ')),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ExcludeSemantics(
+                  child: Opacity(
+                    opacity: 0,
+                    child: Text(
+                      '${problem.$1} = ${problem.$2}',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                if (feedback != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(feedback!, textAlign: TextAlign.center),
+                  ),
+              ],
+            ),
           ),
           if (error != null) Text(error!),
           gap(24),
-          for (final row in ['123', '456', '789', ' 0<'])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  for (final key in row.split(''))
-                    Expanded(
-                      child:
-                          key == ' '
-                              ? const SizedBox()
-                              : Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 3,
-                                ),
-                                child: OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(0, 48),
-                                  ),
-                                  onPressed:
-                                      feedback != null ||
-                                              (key == '<'
-                                                  ? input.isEmpty
-                                                  : input.length >= 3)
-                                          ? null
-                                          : () => setState(() {
-                                            input =
-                                                key == '<'
-                                                    ? input.substring(
-                                                      0,
-                                                      input.length - 1,
-                                                    )
-                                                    : input + key;
-                                          }),
-                                  child:
-                                      key == '<'
-                                          ? const Icon(
-                                            Icons.backspace_outlined,
-                                            semanticLabel: 'Delete last digit',
-                                          )
-                                          : Text(key),
-                                ),
-                              ),
-                    ),
-                ],
-              ),
-            ),
+          PracticeKeypad(
+            input: input,
+            locked: feedback != null,
+            onKey: (key) {
+              setState(
+                () =>
+                    input =
+                        key == '<'
+                            ? input.substring(0, input.length - 1)
+                            : input + key,
+              );
+            },
+          ),
           gap(),
           if (feedback != null && feedbackEnd == null)
             action('Next', advance)
