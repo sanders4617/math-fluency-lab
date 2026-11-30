@@ -17,6 +17,37 @@ export 'learners.dart' show Topic;
 void main() => runApp(const FluencyApp());
 
 extension TopicProblems on Topic {
+  List<(String, int)> pool(int range) {
+    final cap = [10, 20, 100][range];
+    final max = [5, 10, 12][range];
+    return switch (this) {
+      Topic.addition => [
+        for (var a = 0; a <= cap; a++)
+          for (var b = 0; b <= cap - a; b++) ('$a + $b', a + b),
+      ],
+      Topic.subtraction => [
+        for (var a = 0; a <= cap; a++)
+          for (var b = 0; b <= a; b++) ('$a − $b', a - b),
+      ],
+      Topic.multiplication => [
+        for (var a = 2; a <= max; a++)
+          for (var b = 1; b <= max; b++) ('$a × $b', a * b),
+      ],
+      Topic.division => [
+        for (var a = 2; a <= max; a++)
+          for (var b = 1; b <= max; b++) ('${a * b} ÷ $a', b),
+      ],
+    };
+  }
+
+  int poolSize(int range) {
+    final cap = [10, 20, 100][range];
+    final max = [5, 10, 12][range];
+    return this == Topic.addition || this == Topic.subtraction
+        ? (cap + 1) * (cap + 2) ~/ 2
+        : (max - 1) * max;
+  }
+
   (String, int) problem(Random random, {int range = 0}) {
     final cap = [10, 20, 100][range];
     final maxFactor = [5, 10, 12][range];
@@ -113,12 +144,20 @@ class _PracticeFlowState extends State<PracticeFlow>
   int range = 0, minutes = 5;
   Duration get length => Duration(minutes: minutes);
   String get lengthLabel => selfPaced ? 'At your pace' : '$minutes minutes';
+  List<(String, int)> sessionPool = [];
+  List<(String, int)> familiar = [];
+  Map<String, (String, int)> sessionFacts = {};
+  List<String> sessionReview = [];
 
-  ProgressReport get report => ProgressReport(
+  ProgressReport reportFor(Topic focus, int selectedRange) => ProgressReport(
     history,
-    topic.name,
-    includes: (prompt) => topic.includes(prompt, range),
+    focus.name,
+    includes: (prompt) => focus.includes(prompt, selectedRange),
+    poolSize: focus.poolSize(selectedRange),
   );
+  ProgressReport get report => reportFor(topic, range);
+  int rangeFor(Topic focus) =>
+      access.full ? currentLearner?.rangeFor(focus) ?? 0 : 0;
 
   List<Learner> get currentProfiles => [
     for (final profile in profiles)
@@ -208,28 +247,41 @@ class _PracticeFlowState extends State<PracticeFlow>
     screen = Screen.home;
   }
 
+  void preparePractice() {
+    final recommendation = report;
+    sessionReview = recommendation.reviewExamples;
+    sessionPool = topic.pool(range)..shuffle(random);
+    sessionFacts = {for (final fact in sessionPool) fact.$1: fact};
+    sessionPool.sort(
+      (a, b) => (recommendation.counts[a.$1] ?? 0).compareTo(
+        recommendation.counts[b.$1] ?? 0,
+      ),
+    );
+    familiar =
+        sessionPool
+            .where((fact) => recommendation.familiar.contains(fact.$1))
+            .toList();
+  }
+
   (String, int) nextProblem({String? previous}) {
     final submitted = attempts.map((item) => item['prompt']).toSet();
-    for (final prompt in report.review) {
+    for (final prompt in sessionReview) {
       if (submitted.contains(prompt) || prompt == previous) continue;
-      final [left, operator, right] = prompt.split(' ');
-      final a = int.parse(left);
-      final b = int.parse(right);
-      return (
-        prompt,
-        switch (operator) {
-          '+' => a + b,
-          '−' => a - b,
-          '×' => a * b,
-          _ => a ~/ b,
-        },
-      );
+      final fact = sessionFacts[prompt];
+      if (fact != null) return fact;
     }
-    var next = topic.problem(random, range: range);
-    while (next.$1 == previous) {
-      next = topic.problem(random, range: range);
+    bool unplayed((String, int) item) =>
+        item.$1 != previous && !submitted.contains(item.$1);
+    if (attempts.length % 3 == 2) {
+      final known = familiar.where(unplayed).firstOrNull;
+      if (known != null) return known;
     }
-    return next;
+    return sessionPool.where(unplayed).firstOrNull ??
+        sessionPool
+            .where((fact) => fact.$1 != previous)
+            .elementAt(
+              random.nextInt(sessionPool.length - (previous == null ? 0 : 1)),
+            );
   }
 
   Future<void> writes = Future<void>.value();
@@ -368,6 +420,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       attempts.clear();
       paused = false;
       partial = false;
+      preparePractice();
       problem = nextProblem();
       problemStarted = Duration.zero;
       timingEligible = true;
@@ -406,6 +459,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       return;
     }
     if (!mounted) return;
+    Learner? progressChoice;
     if (!starting || !exists) {
       Widget page(BuildContext routeContext) => ParentPinScreen(
         credentials: credentials,
@@ -471,6 +525,24 @@ class _PracticeFlowState extends State<PracticeFlow>
                       length: lengthLabel,
                       report: report,
                       onStart: () => Navigator.of(routeContext).pop(true),
+                      topics: {
+                        for (final focus in Topic.values)
+                          focus.name: focus.label,
+                      },
+                      reportFor: (name) {
+                        final focus = Topic.values.byName(name);
+                        return reportFor(focus, rangeFor(focus));
+                      },
+                      rangeFor: (name) {
+                        final focus = Topic.values.byName(name);
+                        return focus.ranges[rangeFor(focus)];
+                      },
+                      onStartTopic: (name) {
+                        progressChoice = currentLearner?.copyWith(
+                          topic: Topic.values.byName(name),
+                        );
+                        Navigator.of(routeContext).pop(true);
+                      },
                     ),
       );
       final reduceMotion =
@@ -491,7 +563,10 @@ class _PracticeFlowState extends State<PracticeFlow>
     } else {
       setState(() => busy = false);
     }
-    await start(override: changing ? draft : null, verified: changing);
+    await start(
+      override: changing ? draft : progressChoice,
+      verified: changing || progressChoice != null,
+    );
   }
 
   void tick() {
@@ -765,14 +840,37 @@ class _PracticeFlowState extends State<PracticeFlow>
           if (error != null) Text(error!),
         ];
       case Screen.result:
+        final observed = <String, int>{};
+        for (final attempt in attempts.where(
+          (item) => item['correct'] == true,
+        )) {
+          final fact = attempt['prompt'] as String;
+          observed[fact] = (observed[fact] ?? 0) + 1;
+        }
+        final example =
+            observed.entries.where((item) => item.value >= 2).firstOrNull ??
+            observed.entries.firstOrNull;
+        final nextTopic = currentLearner?.topic ?? topic;
+        final next = reportFor(nextTopic, rangeFor(nextTopic));
         return [
           title(partial ? 'Practice ended early' : 'Practice complete'),
           Text('${topic.label} · $lengthLabel'),
           gap(24),
           Text('${correctCount(attempts)} of ${attempts.length} correct'),
+          if (example != null) ...[
+            gap(16),
+            Text(
+              example.value == 1
+                  ? '${example.key}: answered correctly this session.'
+                  : '${example.key}: answered correctly ${example.value} times this session.',
+            ),
+          ],
           gap(24),
           const Text('Next practice'),
-          Text('Continue ${topic.label.toLowerCase()} practice.'),
+          Text(nextTopic.label),
+          Text(next.nextPractice),
+          for (final fact in next.reviewExamples)
+            Text('$fact: ${next.reasons[fact]}.'),
           gap(32),
           if (error != null) Text(error!),
           action('Done', busy ? null : () => setState(backHome)),

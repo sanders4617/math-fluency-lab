@@ -115,6 +115,11 @@ void main() {
     await back();
     await tap('Progress');
     await waitFor('Recent practice');
+    await waitFor('Practiced 1 of 20 facts in this range.');
+    await press(find.byType(DropdownButtonFormField<String>));
+    await tap('Division');
+    await waitFor('No practice yet.');
+    await waitFor('Divide by 2–5');
     await back();
     await tap('Settings');
     await waitFor('Practice sound');

@@ -5,7 +5,12 @@ class ProgressReport {
     List<Map<String, dynamic>> history,
     String topic, {
     bool Function(String)? includes,
-  }) : recent = history.reversed.take(3).toList() {
+    this.poolSize,
+  }) : recent =
+           history.reversed
+               .where((entry) => entry['topic'] == topic)
+               .take(3)
+               .toList() {
     final byFact = <String, List<List<Map<String, dynamic>>>>{};
     for (final session in history.where((entry) => entry['topic'] == topic)) {
       final facts = <String, List<Map<String, dynamic>>>{};
@@ -20,7 +25,10 @@ class ProgressReport {
         (byFact[entry.key] ??= []).add(entry.value);
       }
     }
-    hasHistory = history.isNotEmpty;
+    hasHistory = byFact.isNotEmpty;
+    practiced = byFact.length;
+    final slow = <String, double>{};
+    final recentMisses = <String>[];
     for (final entry in byFact.entries) {
       final sessions = entry.value;
       final latest = sessions
@@ -28,8 +36,24 @@ class ProgressReport {
           .toList()
           .reversed
           .take(3);
-      if (latest.where((attempt) => attempt['correct'] == false).length >= 2) {
+      final misses =
+          latest.where((attempt) => attempt['correct'] == false).length;
+      final timings = _correctTimes(latest.toList());
+      if (latest.length >= 2 &&
+          latest.every((item) => item['correct'] == true)) {
+        familiar.add(entry.key);
+      }
+      if (misses >= 2) {
         review.add(entry.key);
+        reasons[entry.key] = 'missed more than once';
+      } else if (timings.length == 3 &&
+          _median(timings) >= 5000 &&
+          sessions.length >= 2) {
+        slow[entry.key] = _median(timings);
+        reasons[entry.key] = 'correct answers are still taking time';
+      } else if (latest.first['correct'] == false) {
+        recentMisses.add(entry.key);
+        reasons[entry.key] = 'missed on the latest attempt';
       }
       if (sessions.length < 4) continue;
       final earlier =
@@ -55,14 +79,33 @@ class ProgressReport {
           newAccuracy >= oldAccuracy &&
           _median(newTimes) <= 0.8 * _median(oldTimes)) {
         quicker.add(entry.key);
+        evidence[entry.key] =
+            '${_seconds(_median(oldTimes))} → ${_seconds(_median(newTimes))} on correct answers';
       } else if (newAccuracy > oldAccuracy) {
         consistent.add(entry.key);
+        evidence[entry.key] =
+            '$oldAccuracy of $size → $newAccuracy of $size correct';
       }
+    }
+    review.addAll(
+      slow.keys.toList()..sort((a, b) => slow[b]!.compareTo(slow[a]!)),
+    );
+    review.addAll(recentMisses);
+    for (final entry in byFact.entries) {
+      counts[entry.key] = entry.value.fold(
+        0,
+        (count, attempts) => count + attempts.length,
+      );
     }
   }
 
   final List<Map<String, dynamic>> recent;
   final quicker = <String>[], consistent = <String>[], review = <String>[];
+  final reasons = <String, String>{}, evidence = <String, String>{};
+  final counts = <String, int>{};
+  final familiar = <String>{};
+  final int? poolSize;
+  late final int practiced;
   late final bool hasHistory;
   bool hasComparison = false;
 
@@ -76,9 +119,16 @@ class ProgressReport {
       (sorted[(sorted.length - 1) ~/ 2] + sorted[sorted.length ~/ 2]) / 2;
 
   List<String> get reviewExamples => review.take(2).toList();
+  String get nextPractice =>
+      reviewExamples.isEmpty
+          ? 'Continue with a mixed review.'
+          : 'Includes ${reviewExamples.join(' and ')}.';
+
+  static String _seconds(double milliseconds) =>
+      '${(milliseconds / 1000).toStringAsFixed(1)} s';
 }
 
-class ParentProgress extends StatelessWidget {
+class ParentProgress extends StatefulWidget {
   const ParentProgress({
     super.key,
     required this.learner,
@@ -87,11 +137,26 @@ class ParentProgress extends StatelessWidget {
     required this.length,
     required this.report,
     required this.onStart,
+    this.topics = const {},
+    this.reportFor,
+    this.rangeFor,
+    this.onStartTopic,
   });
 
   final String learner, topicLabel, topic, length;
   final ProgressReport report;
   final VoidCallback onStart;
+  final Map<String, String> topics;
+  final ProgressReport Function(String)? reportFor;
+  final String Function(String)? rangeFor;
+  final ValueChanged<String>? onStartTopic;
+
+  @override
+  State<ParentProgress> createState() => _ParentProgressState();
+}
+
+class _ParentProgressState extends State<ParentProgress> {
+  late String topic = widget.topic;
 
   Widget heading(BuildContext context, String value) =>
       Text(value, style: Theme.of(context).textTheme.titleMedium);
@@ -115,12 +180,35 @@ class ParentProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final report = widget.reportFor?.call(topic) ?? widget.report;
+    final topicLabel = widget.topics[topic] ?? widget.topicLabel;
     final examples = report.reviewExamples;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('$learner · $topicLabel'),
+        Text(widget.learner),
+        if (widget.topics.isNotEmpty)
+          DropdownButtonFormField<String>(
+            value: topic,
+            decoration: const InputDecoration(labelText: 'Practice topic'),
+            items: [
+              for (final item in widget.topics.entries)
+                DropdownMenuItem(value: item.key, child: Text(item.value)),
+            ],
+            onChanged: (value) {
+              if (value != null) setState(() => topic = value);
+            },
+          )
+        else
+          Text(topicLabel),
+        if (widget.rangeFor != null) Text(widget.rangeFor!(topic)),
         const SizedBox(height: 24),
+        if (report.hasHistory && report.poolSize != null) ...[
+          Text(
+            'Practiced ${report.practiced} of ${report.poolSize} facts in this range.',
+          ),
+          const SizedBox(height: 16),
+        ],
         if (!report.hasHistory) ...[
           heading(context, 'No practice yet.'),
           const Text('After the first session, you’ll see how it went here.'),
@@ -130,6 +218,8 @@ class ParentProgress extends StatelessWidget {
             heading(context, 'Getting quicker'),
             Text(report.quicker.take(2).join(' and ')),
             const Text('Answered correctly and faster across recent sessions.'),
+            for (final fact in report.quicker.take(2))
+              Text('$fact: ${report.evidence[fact]}'),
           ],
           if (report.consistent.isNotEmpty && report.quicker.length < 2) ...[
             if (report.quicker.isNotEmpty) const SizedBox(height: 16),
@@ -138,6 +228,10 @@ class ParentProgress extends StatelessWidget {
               report.consistent.take(2 - report.quicker.length).join(' and '),
             ),
             const Text('Answered correctly more often across recent sessions.'),
+            for (final fact in report.consistent.take(
+              2 - report.quicker.length,
+            ))
+              Text('$fact: ${report.evidence[fact]}'),
           ],
         ] else ...[
           heading(
@@ -147,24 +241,33 @@ class ParentProgress extends StatelessWidget {
                 : 'Still getting a picture.',
           ),
         ],
+        if (report.hasHistory &&
+            report.quicker.isEmpty &&
+            report.consistent.isEmpty &&
+            report.recent.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            '${historyLabel(context, report.recent.first).split('\n').last}'
+            ' in the latest session.',
+          ),
+        ],
         if (examples.isNotEmpty) ...[
           const SizedBox(height: 24),
           heading(context, 'Still practicing'),
           Text(examples.join(' and ')),
-          const Text('Answers have been less consistent.'),
+          for (final fact in examples) Text('$fact: ${report.reasons[fact]}.'),
         ],
         const SizedBox(height: 24),
         heading(context, 'Next practice'),
-        Text('$topicLabel · $length'),
-        Text(
-          examples.isEmpty
-              ? 'Continue with a mixed review.'
-              : 'Includes ${examples.join(' and ')}.',
-        ),
+        Text('$topicLabel · ${widget.length}'),
+        Text(report.nextPractice),
         const SizedBox(height: 12),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
-          onPressed: onStart,
+          onPressed:
+              widget.onStartTopic == null
+                  ? widget.onStart
+                  : () => widget.onStartTopic!(topic),
           child: const Text('Start Recommended Practice'),
         ),
         if (report.recent.isNotEmpty) ...[
