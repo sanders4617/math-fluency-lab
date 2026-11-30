@@ -420,7 +420,6 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     T selected,
     Learner Function(T) change, {
     Set<T> locked = const {},
-    Future<Learner?> Function(T)? custom,
   }) async {
     if (busy) return;
     final value = await showDialog<T>(
@@ -459,13 +458,16 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
           ),
     );
     if (!mounted || value == null || value == selected) return;
+    await saveChoice(change(value));
+  }
+
+  Future<void> saveChoice(Learner next) async {
     setState(() {
       busy = true;
       status = null;
     });
     try {
-      final next = custom == null ? change(value) : await custom(value);
-      if (next != null && mounted) await widget.save(next);
+      await widget.save(next);
     } catch (_) {
       if (mounted) {
         setState(() => status = 'Couldn’t save this change. Try again.');
@@ -483,7 +485,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
           (context) => StatefulBuilder(
             builder:
                 (context, update) => AlertDialog(
-                  title: const Text('Choose tables'),
+                  title: const Text('Choose Tables'),
                   content: SingleChildScrollView(
                     child: Wrap(
                       spacing: 8,
@@ -615,9 +617,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Range'),
           subtitle: Text(
-            tables.isEmpty
-                ? learner.topic.ranges[range]
-                : learner.topic.tablesLabel(tables),
+            tables.isEmpty ? learner.topic.ranges[range] : 'Custom tables',
           ),
           trailing:
               full || canOfferPaid ? const Icon(Icons.chevron_right) : null,
@@ -629,28 +629,44 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                     {
                       for (var i = 0; i < learner.topic.ranges.length; i++)
                         i: learner.topic.ranges[i],
-                      if (learner.topic.supportsTableSelection)
-                        3: 'Choose tables',
                     },
                     tables.isEmpty ? range : -1,
                     (value) => learner.copyWith(
                       ranges: {...learner.ranges, learner.topic.name: value},
+                      tables: {...learner.tables}..remove(learner.topic.name),
                     ),
-                    locked: full ? const {} : const {1, 2, 3},
-                    custom:
-                        (value) async =>
-                            value == 3
-                                ? chooseTables(learner)
-                                : learner.copyWith(
-                                  ranges: {
-                                    ...learner.ranges,
-                                    learner.topic.name: value,
-                                  },
-                                  tables: {...learner.tables}
-                                    ..remove(learner.topic.name),
-                                ),
+                    locked: full ? const {} : const {1, 2},
                   ),
         ),
+        if (learner.topic.supportsTableSelection && (full || canOfferPaid)) ...[
+          const Divider(height: 1),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Choose Tables'),
+            subtitle: Text(
+              full
+                  ? (tables.isEmpty
+                      ? 'Pick specific tables'
+                      : learner.topic.tablesLabel(tables))
+                  : 'Requires Full Access',
+            ),
+            trailing: Icon(full ? Icons.chevron_right : Icons.lock_outline),
+            enabled: !busy,
+            onTap:
+                busy
+                    ? null
+                    : () async {
+                      if (!full) {
+                        widget.onUpgrade?.call();
+                        return;
+                      }
+                      final selected = await chooseTables(learner);
+                      if (mounted && selected != null) {
+                        await saveChoice(selected);
+                      }
+                    },
+          ),
+        ],
         const Divider(height: 1),
         ListTile(
           contentPadding: EdgeInsets.zero,

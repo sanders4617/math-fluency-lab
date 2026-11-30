@@ -72,8 +72,7 @@ void main() {
       expect(find.text(r'$9.99'), findsNothing);
       await tap('Parent options');
       await unlock();
-      await tap('Range');
-      await tap('Choose tables');
+      await tap('Choose Tables');
       await waitFor(r'$9.99');
       await tap('Buy Full Access');
       await tap('Cancel purchase');
@@ -96,8 +95,7 @@ void main() {
       expect(find.text('Buy Full Access'), findsNothing);
       await tap('Continue Free');
       await waitFor('At your pace');
-      await tap('Range');
-      await tap('Choose tables');
+      await tap('Choose Tables');
       await tap('Simulate pending update');
       await tap('Approve pending purchase');
       await waitFor('Full access is ready.');
@@ -107,8 +105,7 @@ void main() {
       await tap('Done');
       await waitFor('2s through 5s');
       await waitFor('At your pace');
-      await tap('Range');
-      await tap('Choose tables');
+      await tap('Choose Tables');
       await tap('7');
       await tap('8');
       await tap('Use tables');
@@ -128,6 +125,29 @@ void main() {
       expect(record['learners'][0]['ranges'], isEmpty);
       expect(record['learners'][0]['tables'], isEmpty);
       expect((await PreviewStore(preferences).read()).full, isTrue);
+      await tester.tap(find.byTooltip('Pause'));
+      await tester.pumpAndSettle();
+      await tap('End Session');
+      await tap('End Session');
+      await tap('Done');
+      expect(find.text('Tables: 7, 8'), findsNothing);
+      await tap('Parent Area');
+      await unlock();
+      await tap('Practice Defaults');
+      await tap('Choose Tables');
+      await tap('7');
+      await tap('8');
+      await tap('Use tables');
+      await waitFor('Tables: 7, 8');
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await waitFor('Tables: 7, 8');
+      expect(
+        tester.getTopLeft(find.text('Tables: 7, 8')).dy,
+        lessThan(tester.getTopLeft(find.text('Start Practice')).dy),
+      );
     },
   );
 }

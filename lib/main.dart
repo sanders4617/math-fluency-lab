@@ -860,6 +860,8 @@ class _PracticeFlowState extends State<PracticeFlow>
           const Text('Today’s practice'),
           gap(8),
           title(topic.label),
+          if (selectedTables.isNotEmpty)
+            Text(topic.tablesLabel(selectedTables)),
           Text(lengthLabel),
           gap(24),
           action('Start Practice', start),

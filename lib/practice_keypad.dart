@@ -37,7 +37,7 @@ class PracticeKeypad extends StatelessWidget {
                                   children: [
                                     Positioned.fill(
                                       child: Padding(
-                                        padding: const EdgeInsets.all(8),
+                                        padding: const EdgeInsets.all(6),
                                         child: DecoratedBox(
                                           decoration: BoxDecoration(
                                             color:
