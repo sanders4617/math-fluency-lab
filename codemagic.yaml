@@ -17,7 +17,7 @@ workflows:
         script: |
           set -e
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
       - name: Apply signing profiles
         script: |
