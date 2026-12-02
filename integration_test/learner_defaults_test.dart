@@ -50,7 +50,7 @@ void main() {
             'date': '2026-11-29',
             'partial': false,
             'attempts': [
-              {'prompt': '2 × 2', 'correct': true},
+              {'prompt': '2 × 2', 'correct': false},
             ],
           },
         ],
@@ -116,6 +116,24 @@ void main() {
     await tap('Progress');
     await waitFor('Recent practice');
     await waitFor('Practiced 1 of 20 facts in this range.');
+    await tap('See All Sessions');
+    await waitFor('All Sessions');
+    await tap('Show Recent Practice');
+    await tap('Review These Facts');
+    for (var i = 0; i < 5; i++) {
+      if (i == 0 || i == 4) await waitFor('2 × 2');
+      await tap('4');
+      await tap('Submit');
+      await tap('Next');
+    }
+    await waitFor('Practice complete');
+    expect(find.textContaining('of 5 correct'), findsOneWidget);
+    await tap('Done');
+    await unlock();
+    await tap('Progress');
+    await tap('See All Sessions');
+    expect(find.textContaining('Focused review'), findsOneWidget);
+    await tap('Show Recent Practice');
     await press(find.byType(DropdownButtonFormField<String>));
     await tap('Division');
     await waitFor('No practice yet.');

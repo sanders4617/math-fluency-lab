@@ -145,7 +145,13 @@ class _PracticeFlowState extends State<PracticeFlow>
   int range = 0, minutes = 5;
   Set<int> selectedTables = {};
   Duration get length => Duration(minutes: minutes);
-  String get lengthLabel => selfPaced ? 'At your pace' : '$minutes minutes';
+  int? reviewLength;
+  String get lengthLabel =>
+      reviewLength != null
+          ? 'Focused review · At your pace'
+          : selfPaced
+          ? 'At your pace'
+          : '$minutes minutes';
   List<(String, int)> sessionPool = [];
   List<(String, int)> familiar = [];
   Map<String, (String, int)> sessionFacts = {};
@@ -270,14 +276,14 @@ class _PracticeFlowState extends State<PracticeFlow>
   );
 
   void backHome() {
+    reviewLength = null;
     applyProfiles(currentProfiles, activeId);
     draft = originalDraft = null;
     screen = Screen.home;
   }
 
-  void preparePractice() {
+  void preparePractice(List<String> focusedFacts) {
     final recommendation = report;
-    sessionReview = recommendation.reviewExamples;
     sessionPool =
         topic
             .pool(selectedTables.isEmpty ? range : 2)
@@ -285,6 +291,15 @@ class _PracticeFlowState extends State<PracticeFlow>
             .toList()
           ..shuffle(random);
     sessionFacts = {for (final fact in sessionPool) fact.$1: fact};
+    sessionReview =
+        focusedFacts.isEmpty
+            ? recommendation.reviewExamples
+            : focusedFacts.where(sessionFacts.containsKey).toList();
+    reviewLength =
+        focusedFacts.isNotEmpty && sessionReview.isNotEmpty
+            ? sessionReview.length + 4
+            : null;
+    if (reviewLength != null) selfPaced = true;
     sessionPool.sort(
       (a, b) => (recommendation.counts[a.$1] ?? 0).compareTo(
         recommendation.counts[b.$1] ?? 0,
@@ -317,7 +332,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     }
     bool unplayed((String, int) item) =>
         item.$1 != previous && !submitted.contains(item.$1);
-    if (attempts.length % 3 == 2) {
+    if (reviewLength != null || attempts.length % 3 == 2) {
       final known = familiar.where(unplayed).firstOrNull;
       if (known != null) return known;
     }
@@ -375,6 +390,7 @@ class _PracticeFlowState extends State<PracticeFlow>
           final recovered = {...pending, 'partial': true};
           topic = Topic.values.byName(pending['topic'] as String);
           selfPaced = pending['selfPaced'] as bool? ?? selfPaced;
+          reviewLength = pending['reviewLength'] as int?;
           minutes = pending['minutes'] as int? ?? minutes;
           range = pending['range'] as int? ?? range;
           selectedTables =
@@ -420,6 +436,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     'date': DateTime.now().toIso8601String(),
     'topic': topic.name,
     'selfPaced': selfPaced,
+    if (reviewLength != null) 'reviewLength': reviewLength,
     'minutes': minutes,
     'range': range,
     'tables': selectedTables.toList(),
@@ -428,7 +445,11 @@ class _PracticeFlowState extends State<PracticeFlow>
     'attempts': List.of(attempts),
   };
 
-  Future<void> start({Learner? override, bool verified = false}) async {
+  Future<void> start({
+    Learner? override,
+    bool verified = false,
+    List<String> focusedFacts = const [],
+  }) async {
     if (busy) return;
     if (!savedLearner) {
       setState(() {
@@ -472,7 +493,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       attempts.clear();
       paused = false;
       partial = false;
-      preparePractice();
+      preparePractice(focusedFacts);
       problem = nextProblem();
       problemStarted = Duration.zero;
       timingEligible = true;
@@ -512,6 +533,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     }
     if (!mounted) return;
     Learner? progressChoice;
+    List<String> focusedFacts = const [];
     if (!starting || !exists) {
       Widget page(BuildContext routeContext) => ParentPinScreen(
         credentials: credentials,
@@ -602,6 +624,14 @@ class _PracticeFlowState extends State<PracticeFlow>
                         );
                         Navigator.of(routeContext).pop(true);
                       },
+                      allSessions: List.of(history),
+                      onReview: (name, facts) {
+                        progressChoice = currentLearner?.copyWith(
+                          topic: Topic.values.byName(name),
+                        );
+                        focusedFacts = facts;
+                        Navigator.of(routeContext).pop(true);
+                      },
                     ),
       );
       final reduceMotion =
@@ -625,6 +655,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     await start(
       override: changing ? draft : progressChoice,
       verified: changing || progressChoice != null,
+      focusedFacts: focusedFacts,
     );
   }
 
@@ -680,7 +711,7 @@ class _PracticeFlowState extends State<PracticeFlow>
   }
 
   void advance() {
-    if ((selfPaced && attempts.length >= 10) ||
+    if ((selfPaced && attempts.length >= (reviewLength ?? 10)) ||
         (!selfPaced && activeTime.elapsed >= length)) {
       finish();
       return;
@@ -963,7 +994,7 @@ class _PracticeFlowState extends State<PracticeFlow>
         }
         final progress =
             selfPaced
-                ? attempts.length / 10
+                ? attempts.length / (reviewLength ?? 10)
                 : activeTime.elapsedMilliseconds / length.inMilliseconds;
         return [
           Row(

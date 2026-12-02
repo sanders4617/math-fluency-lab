@@ -178,6 +178,8 @@ class ParentProgress extends StatefulWidget {
     this.reportFor,
     this.rangeFor,
     this.onStartTopic,
+    this.onReview,
+    this.allSessions = const [],
   });
 
   final String learner, topicLabel, topic, length;
@@ -187,6 +189,8 @@ class ParentProgress extends StatefulWidget {
   final ProgressReport Function(String)? reportFor;
   final String Function(String)? rangeFor;
   final ValueChanged<String>? onStartTopic;
+  final void Function(String, List<String>)? onReview;
+  final List<Map<String, dynamic>> allSessions;
 
   @override
   State<ParentProgress> createState() => _ParentProgressState();
@@ -194,25 +198,31 @@ class ParentProgress extends StatefulWidget {
 
 class _ParentProgressState extends State<ParentProgress> {
   late String topic = widget.topic;
+  int shown = 0;
 
   Widget heading(BuildContext context, String value) =>
       Text(value, style: Theme.of(context).textTheme.titleMedium);
 
-  String historyLabel(BuildContext context, Map<String, dynamic> session) {
+  String historyLabel(
+    BuildContext context,
+    Map<String, dynamic> session, {
+    bool showTopic = false,
+  }) {
     final date = DateTime.tryParse(session['date'] as String? ?? '');
     final items = session['attempts'] as List;
     final correct = items.where((item) => item['correct'] == true).length;
     final other = session['topic'] as String? ?? '';
     final otherLabel =
-        other.isEmpty || other == topic
+        other.isEmpty || (!showTopic && other == topic)
             ? ''
             : ' · ${other[0].toUpperCase()}${other.substring(1)}';
     final partial = session['partial'] == true ? ' · Partial' : '';
+    final focused = session['reviewLength'] is int ? ' · Focused review' : '';
     final dateLabel =
         date == null
             ? ''
             : MaterialLocalizations.of(context).formatShortDate(date);
-    return '$dateLabel$otherLabel$partial\n$correct of ${items.length} correct';
+    return '$dateLabel$otherLabel$focused$partial\n$correct of ${items.length} correct';
   }
 
   @override
@@ -308,6 +318,13 @@ class _ParentProgressState extends State<ParentProgress> {
                   : () => widget.onStartTopic!(topic),
           child: const Text('Start Recommended Practice'),
         ),
+        if (examples.isNotEmpty && widget.onReview != null) ...[
+          OutlinedButton(
+            onPressed: () => widget.onReview!(topic, examples),
+            child: const Text('Review These Facts'),
+          ),
+          Text('${examples.length + 4} questions · At your pace'),
+        ],
         if (report.hasHistory && report.poolSize != null) ...[
           const SizedBox(height: 20),
           Text(
@@ -316,13 +333,28 @@ class _ParentProgressState extends State<ParentProgress> {
                 : 'Practiced ${report.practiced} of ${report.poolSize} facts in this range.',
           ),
         ],
-        if (report.recent.isNotEmpty) ...[
+        if (report.recent.isNotEmpty || widget.allSessions.isNotEmpty) ...[
           const SizedBox(height: 24),
-          heading(context, 'Recent practice'),
-          for (final session in report.recent)
+          heading(context, shown > 0 ? 'All Sessions' : 'Recent practice'),
+          for (final session
+              in shown > 0
+                  ? widget.allSessions.reversed.take(shown)
+                  : report.recent)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(historyLabel(context, session)),
+              child: Text(historyLabel(context, session, showTopic: shown > 0)),
+            ),
+          if (widget.allSessions.isNotEmpty)
+            TextButton(
+              onPressed: () => setState(() => shown = shown == 0 ? 20 : 0),
+              child: Text(
+                shown == 0 ? 'See All Sessions' : 'Show Recent Practice',
+              ),
+            ),
+          if (shown > 0 && shown < widget.allSessions.length)
+            TextButton(
+              onPressed: () => setState(() => shown += 20),
+              child: const Text('Show More Sessions'),
             ),
         ],
       ],
