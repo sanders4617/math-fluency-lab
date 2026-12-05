@@ -88,6 +88,97 @@ extension TopicProblems on Topic {
   }
 }
 
+enum QuestionStyle {
+  facts('Fill in the answer'),
+  missing('Find the Missing Number'),
+  algebra('Find x');
+
+  const QuestionStyle(this.label);
+  final String label;
+
+  static QuestionStyle read(Object? value) =>
+      values.where((style) => style.name == value).firstOrNull ?? facts;
+}
+
+enum EquationPosition { left, right, result }
+
+class PracticeQuestion {
+  const PracticeQuestion(
+    this.left,
+    this.operator,
+    this.right,
+    this.result,
+    this.missing,
+  );
+
+  final int left, right, result;
+  final String operator;
+  final EquationPosition missing;
+
+  int get answer => switch (missing) {
+    EquationPosition.left => left,
+    EquationPosition.right => right,
+    EquationPosition.result => result,
+  };
+
+  String equation(String blank) =>
+      '${missing == EquationPosition.left ? blank : left} $operator '
+      '${missing == EquationPosition.right ? blank : right} = '
+      '${missing == EquationPosition.result ? blank : result}';
+
+  String? get hint {
+    if (missing == EquationPosition.result) return null;
+    return switch (operator) {
+      '+' => '$result − ${missing == EquationPosition.left ? right : left}',
+      '−' when missing == EquationPosition.left => '$result + $right',
+      '−' => '$left − $result',
+      '×' => '$result ÷ ${missing == EquationPosition.left ? right : left}',
+      '÷' when missing == EquationPosition.left => '$result × $right',
+      '÷' => '$left ÷ $result',
+      _ => null,
+    };
+  }
+
+  // Keep the existing identifiers for answer recall and share one identifier
+  // for the box and x versions of each missing-number question.
+  String get key =>
+      missing == EquationPosition.result
+          ? '$left $operator $right'
+          : equation('□');
+}
+
+List<PracticeQuestion> practiceQuestions(
+  Topic topic,
+  int range,
+  Set<int> tables,
+  QuestionStyle style,
+) {
+  final questions = <String, PracticeQuestion>{};
+  for (final (prompt, result) in topic.pool(tables.isEmpty ? range : 2)) {
+    final [a, operator, b] = prompt.split(' ');
+    final left = int.parse(a), right = int.parse(b);
+    if (tables.isNotEmpty &&
+        !tables.contains(topic == Topic.division ? right : left)) {
+      continue;
+    }
+    final positions =
+        style == QuestionStyle.facts
+            ? [EquationPosition.result]
+            : [EquationPosition.left, EquationPosition.right];
+    for (final position in positions) {
+      final question = PracticeQuestion(
+        left,
+        operator,
+        right,
+        result,
+        position,
+      );
+      questions[question.key] = question;
+    }
+  }
+  return questions.values.toList();
+}
+
 class FluencyApp extends StatelessWidget {
   const FluencyApp({super.key, this.preferences});
   final SharedPreferencesAsync? preferences;
@@ -105,7 +196,7 @@ class FluencyApp extends StatelessWidget {
   );
 }
 
-enum Screen { welcome, setup, home, change, practice, result }
+enum Screen { home, change, practice, result }
 
 class PracticeFlow extends StatefulWidget {
   const PracticeFlow({super.key, this.preferences});
@@ -122,7 +213,6 @@ class _PracticeFlowState extends State<PracticeFlow>
   late final store = PreviewStore(prefs);
   AccessStatus access = const AccessStatus();
   Learner? draft, originalDraft;
-  final name = TextEditingController();
   final random = Random();
   final activeTime = Stopwatch();
   final attempts = <Map<String, Object>>[];
@@ -131,13 +221,19 @@ class _PracticeFlowState extends State<PracticeFlow>
   static const deviceSettingsKey = 'practice_device_settings';
   List<Learner> profiles = [];
   String? activeId;
-  Screen screen = Screen.welcome;
+  Screen screen = Screen.home;
   Topic topic = Topic.addition;
-  bool selfPaced = false, paused = false, partial = false, ready = false;
+  bool selfPaced = true, paused = false, partial = false, ready = false;
   bool busy = false, savedLearner = false;
   String learner = 'Learner', input = '';
   String? feedback, error;
-  (String, int) problem = ('', 0);
+  late PracticeQuestion problem;
+  QuestionStyle style = QuestionStyle.facts;
+  QuestionStyle draftStyle = QuestionStyle.facts;
+  bool saveUsual = false;
+  bool showPracticeOptions = false;
+  bool restoredSession = false;
+  static const defaultLength = 10;
   Timer? ticker;
   Duration? feedbackEnd;
   Duration problemStarted = Duration.zero;
@@ -150,44 +246,55 @@ class _PracticeFlowState extends State<PracticeFlow>
       reviewLength != null
           ? 'Focused review · At your pace'
           : selfPaced
-          ? 'At your pace'
+          ? '$defaultLength questions · At your pace'
           : '$minutes minutes';
-  List<(String, int)> sessionPool = [];
-  List<(String, int)> familiar = [];
-  Map<String, (String, int)> sessionFacts = {};
+  List<PracticeQuestion> sessionPool = [];
+  List<PracticeQuestion> familiar = [];
+  Map<String, PracticeQuestion> sessionFacts = {};
   List<String> sessionReview = [];
-
-  bool inTables(Topic focus, String prompt, Set<int> tables) =>
-      tables.isEmpty ||
-      tables.contains(
-        int.tryParse(
-          focus == Topic.division
-              ? prompt.split(' ').last
-              : prompt.split(' ').first,
-        ),
-      );
 
   ProgressReport reportFor(
     Topic focus,
     int selectedRange, {
     Set<int> tables = const {},
-  }) => ProgressReport(
-    history,
-    focus.name,
-    includes:
-        (prompt) =>
-            focus.includes(prompt, tables.isEmpty ? selectedRange : 2) &&
-            inTables(focus, prompt, tables),
-    poolSize:
-        tables.isEmpty ? focus.poolSize(selectedRange) : tables.length * 12,
-  );
-  ProgressReport get report => reportFor(topic, range, tables: selectedTables);
+    QuestionStyle questionStyle = QuestionStyle.facts,
+  }) {
+    final keys = {
+      for (final question in practiceQuestions(
+        focus,
+        selectedRange,
+        tables,
+        questionStyle,
+      ))
+        question.key,
+    };
+    return ProgressReport(
+      history,
+      focus.name,
+      includes: keys.contains,
+      poolSize: keys.length,
+      includeSession:
+          (session) =>
+              (QuestionStyle.read(session['style']) == QuestionStyle.facts) ==
+              (questionStyle == QuestionStyle.facts),
+    );
+  }
+
+  ProgressReport get report =>
+      reportFor(topic, range, tables: selectedTables, questionStyle: style);
   Set<int> tablesFor(Topic focus) =>
       access.full && focus.supportsTableSelection
           ? currentLearner?.tablesFor(focus) ?? {}
           : {};
   int rangeFor(Topic focus) =>
-      access.full ? currentLearner?.rangeFor(focus) ?? 0 : 0;
+      availableRange(focus, currentLearner?.rangeFor(focus) ?? 0);
+  int availableRange(Topic focus, int requested) =>
+      access.full || focus.supportsTableSelection
+          ? requested
+          : min(requested, 1);
+
+  String scope(Topic focus, int range, Set<int> tables) =>
+      tables.isEmpty ? focus.ranges[range] : focus.tablesLabel(tables);
 
   List<Learner> get currentProfiles => [
     for (final profile in profiles)
@@ -207,9 +314,10 @@ class _PracticeFlowState extends State<PracticeFlow>
     savedLearner = active != null;
     learner = active?.name ?? 'Learner';
     topic = active?.topic ?? Topic.addition;
-    selfPaced = active?.selfPaced ?? false;
+    selfPaced = active?.selfPaced ?? true;
     minutes = access.full && (active?.tenMinutes ?? false) ? 10 : 5;
-    range = access.full ? active?.rangeFor(topic) ?? 0 : 0;
+    range = availableRange(topic, active?.rangeFor(topic) ?? 0);
+    style = QuestionStyle.facts;
     selectedTables =
         access.full && topic.supportsTableSelection
             ? active?.tablesFor(topic) ?? {}
@@ -267,7 +375,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     learner: () => draft,
     save: (value) async => draft = value,
     onAddLearner: () {},
-    fullAccess: () => onUpgrade != null && access.full,
+    fullAccess: () => access.full,
     onUpgrade: onUpgrade,
     temporary: true,
     onStart: onStart,
@@ -284,61 +392,56 @@ class _PracticeFlowState extends State<PracticeFlow>
 
   void preparePractice(List<String> focusedFacts) {
     final recommendation = report;
-    sessionPool =
-        topic
-            .pool(selectedTables.isEmpty ? range : 2)
-            .where((fact) => inTables(topic, fact.$1, selectedTables))
-            .toList()
-          ..shuffle(random);
-    sessionFacts = {for (final fact in sessionPool) fact.$1: fact};
+    sessionPool = practiceQuestions(topic, range, selectedTables, style)
+      ..shuffle(random);
+    sessionFacts = {for (final fact in sessionPool) fact.key: fact};
     sessionReview =
         focusedFacts.isEmpty
-            ? recommendation.reviewExamples
+            ? recommendation.reviewExamples.toList()
             : focusedFacts.where(sessionFacts.containsKey).toList();
     reviewLength =
         focusedFacts.isNotEmpty && sessionReview.isNotEmpty
             ? sessionReview.length + 4
             : null;
-    if (reviewLength != null) selfPaced = true;
+    if (reviewLength != null || style != QuestionStyle.facts) selfPaced = true;
     sessionPool.sort(
-      (a, b) => (recommendation.counts[a.$1] ?? 0).compareTo(
-        recommendation.counts[b.$1] ?? 0,
+      (a, b) => (recommendation.counts[a.key] ?? 0).compareTo(
+        recommendation.counts[b.key] ?? 0,
       ),
     );
     familiar =
         sessionPool
-            .where((fact) => recommendation.familiar.contains(fact.$1))
+            .where((fact) => recommendation.familiar.contains(fact.key))
             .toList();
   }
 
-  (String, int) nextProblem({String? previous}) {
+  PracticeQuestion nextProblem({String? previous}) {
     final submitted = attempts.map((item) => item['prompt']).toSet();
-    for (final prompt in sessionReview) {
-      if (submitted.contains(prompt) || prompt == previous) continue;
-      final fact = sessionFacts[prompt];
-      if (fact != null) return fact;
-    }
-    for (final prompt in sessionReview) {
-      final previousAttempts = [
-        for (var i = 0; i < attempts.length; i++)
-          if (attempts[i]['prompt'] == prompt) i,
-      ];
-      if (previousAttempts.length == 1 &&
-          attempts.length - previousAttempts.single >= 4 &&
-          prompt != previous) {
-        final fact = sessionFacts[prompt];
-        if (fact != null) return fact;
+    for (final key in sessionReview) {
+      if (!submitted.contains(key) && key != previous) {
+        return sessionFacts[key]!;
       }
     }
-    bool unplayed((String, int) item) =>
-        item.$1 != previous && !submitted.contains(item.$1);
+    for (final key in sessionReview) {
+      final prior = [
+        for (var i = 0; i < attempts.length; i++)
+          if (attempts[i]['prompt'] == key) i,
+      ];
+      if (prior.length == 1 &&
+          attempts.length - prior.single >= 4 &&
+          key != previous) {
+        return sessionFacts[key]!;
+      }
+    }
+    bool unplayed(PracticeQuestion item) =>
+        item.key != previous && !submitted.contains(item.key);
     if (reviewLength != null || attempts.length % 3 == 2) {
       final known = familiar.where(unplayed).firstOrNull;
       if (known != null) return known;
     }
     return sessionPool.where(unplayed).firstOrNull ??
         sessionPool
-            .where((fact) => fact.$1 != previous)
+            .where((fact) => fact.key != previous)
             .elementAt(
               random.nextInt(sessionPool.length - (previous == null ? 0 : 1)),
             );
@@ -389,6 +492,7 @@ class _PracticeFlowState extends State<PracticeFlow>
           );
           final recovered = {...pending, 'partial': true};
           topic = Topic.values.byName(pending['topic'] as String);
+          style = QuestionStyle.read(pending['style']);
           selfPaced = pending['selfPaced'] as bool? ?? selfPaced;
           reviewLength = pending['reviewLength'] as int?;
           minutes = pending['minutes'] as int? ?? minutes;
@@ -398,6 +502,7 @@ class _PracticeFlowState extends State<PracticeFlow>
           history.add(recovered);
           partial = true;
           screen = Screen.result;
+          restoredSession = true;
           try {
             await save();
           } catch (_) {
@@ -435,6 +540,7 @@ class _PracticeFlowState extends State<PracticeFlow>
   Map<String, dynamic> sessionRecord({required bool early}) => {
     'date': DateTime.now().toIso8601String(),
     'topic': topic.name,
+    'style': style.name,
     'selfPaced': selfPaced,
     if (reviewLength != null) 'reviewLength': reviewLength,
     'minutes': minutes,
@@ -447,30 +553,39 @@ class _PracticeFlowState extends State<PracticeFlow>
 
   Future<void> start({
     Learner? override,
-    bool verified = false,
+    QuestionStyle questionStyle = QuestionStyle.facts,
+    bool remember = false,
     List<String> focusedFacts = const [],
   }) async {
     if (busy) return;
-    if (!savedLearner) {
+    if (!savedLearner || (remember && override != null)) {
       setState(() {
         busy = true;
         error = null;
       });
-      learner = name.text.trim().isEmpty ? 'Learner' : name.text.trim();
+      final created =
+          override ??
+          const Learner(
+            id: 'first',
+            name: 'Learner',
+            startingTopic: Topic.addition,
+            topic: Topic.addition,
+            selfPaced: true,
+          );
+      final next =
+          savedLearner
+              ? [
+                for (final profile in currentProfiles)
+                  if (profile.id == created.id) created else profile,
+              ]
+              : [created];
       try {
-        final created = Learner(
-          id: 'first',
-          name: learner,
-          startingTopic: topic,
-          topic: topic,
-          selfPaced: selfPaced,
-        );
-        await saveProfiles([created], created.id);
+        await saveProfiles(next, created.id);
       } catch (_) {
         if (!mounted) return;
         setState(() {
           busy = false;
-          error = 'Couldn’t save the learner. Try again.';
+          error = 'Couldn’t save practice settings. Try again.';
         });
         return;
       }
@@ -480,17 +595,19 @@ class _PracticeFlowState extends State<PracticeFlow>
       if (override != null) {
         topic = override.topic;
         selfPaced = override.selfPaced;
-        minutes = verified && access.full && override.tenMinutes ? 10 : 5;
-        range = verified && access.full ? override.rangeFor(topic) : 0;
+        minutes = access.full && override.tenMinutes ? 10 : 5;
+        range = availableRange(topic, override.rangeFor(topic));
         selectedTables =
-            verified && access.full && topic.supportsTableSelection
+            access.full && topic.supportsTableSelection
                 ? override.tablesFor(topic)
                 : {};
       }
+      style = questionStyle;
       draft = originalDraft = null;
       busy = false;
       error = null;
       attempts.clear();
+      restoredSession = false;
       paused = false;
       partial = false;
       preparePractice(focusedFacts);
@@ -509,11 +626,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     ticker = Timer.periodic(const Duration(milliseconds: 100), (_) => tick());
   }
 
-  Future<void> openParent({
-    required bool starting,
-    bool adding = false,
-    bool changing = false,
-  }) async {
+  Future<void> openParent({bool changing = false}) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -534,12 +647,11 @@ class _PracticeFlowState extends State<PracticeFlow>
     if (!mounted) return;
     Learner? progressChoice;
     List<String> focusedFacts = const [];
-    if (!starting || !exists) {
+    {
       Widget page(BuildContext routeContext) => ParentPinScreen(
         credentials: credentials,
         setup: !exists,
         learnerName: () => currentLearner?.name,
-        openLearners: adding,
         openChange: changing,
         change:
             (onUpgrade) => changePanel(
@@ -648,13 +760,11 @@ class _PracticeFlowState extends State<PracticeFlow>
       );
       if (!mounted) return;
       setState(() => busy = false);
-      if (completed != true || (!starting && !exists)) return;
-    } else {
-      setState(() => busy = false);
+      if (completed != true) return;
     }
     await start(
       override: changing ? draft : progressChoice,
-      verified: changing || progressChoice != null,
+      questionStyle: changing ? draftStyle : QuestionStyle.facts,
       focusedFacts: focusedFacts,
     );
   }
@@ -677,7 +787,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       finish();
       return;
     }
-    final correct = int.parse(input) == problem.$2;
+    final correct = int.parse(input) == problem.answer;
     if (correct && deviceSettings.sound) {
       unawaited(
         SystemSound.play(SystemSoundType.click).catchError((Object _) {}),
@@ -687,13 +797,24 @@ class _PracticeFlowState extends State<PracticeFlow>
         selfPaced || MediaQuery.of(context).accessibleNavigation;
     setState(() {
       attempts.add({
-        'prompt': problem.$1,
+        'prompt': problem.key,
         'answer': int.parse(input),
         'correct': correct,
         if (timingEligible && !manualFeedback)
           'responseMs': (activeTime.elapsed - problemStarted).inMilliseconds,
       });
-      feedback = correct ? 'Correct' : '${problem.$1} = ${problem.$2}';
+      final hint = problem.hint;
+      feedback =
+          correct
+              ? 'Correct!'
+              : hint == null
+              ? 'The answer is ${problem.answer}.'
+              : 'The answer is ${problem.answer}. Think: $hint.';
+      if (!correct &&
+          reviewLength == null &&
+          !sessionReview.contains(problem.key)) {
+        sessionReview.add(problem.key);
+      }
       if (!manualFeedback) {
         feedbackEnd =
             activeTime.elapsed + Duration(milliseconds: correct ? 600 : 2000);
@@ -717,7 +838,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       return;
     }
     setState(() {
-      problem = nextProblem(previous: problem.$1);
+      problem = nextProblem(previous: problem.key);
       problemStarted = activeTime.elapsed;
       timingEligible = true;
       input = '';
@@ -795,7 +916,6 @@ class _PracticeFlowState extends State<PracticeFlow>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ticker?.cancel();
-    name.dispose();
     store.dispose();
     super.dispose();
   }
@@ -811,124 +931,430 @@ class _PracticeFlowState extends State<PracticeFlow>
   int correctCount(List items) =>
       items.where((item) => item['correct'] == true).length;
 
+  void chooseMath() => setState(() {
+    draft =
+        currentLearner ??
+        const Learner(
+          id: 'first',
+          name: 'Learner',
+          startingTopic: Topic.addition,
+          topic: Topic.addition,
+          selfPaced: true,
+        );
+    originalDraft = draft;
+    draftStyle = QuestionStyle.facts;
+    saveUsual = false;
+    showPracticeOptions = false;
+    screen = Screen.change;
+  });
+
+  String example(Topic focus, QuestionStyle option) {
+    final sample = switch (focus) {
+      Topic.addition => const PracticeQuestion(
+        3,
+        '+',
+        5,
+        8,
+        EquationPosition.right,
+      ),
+      Topic.subtraction => const PracticeQuestion(
+        9,
+        '−',
+        4,
+        5,
+        EquationPosition.right,
+      ),
+      Topic.multiplication => const PracticeQuestion(
+        3,
+        '×',
+        3,
+        9,
+        EquationPosition.right,
+      ),
+      Topic.division => const PracticeQuestion(
+        12,
+        '÷',
+        3,
+        4,
+        EquationPosition.right,
+      ),
+    };
+    return switch (option) {
+      QuestionStyle.facts =>
+        '${sample.left} ${sample.operator} ${sample.right} = □',
+      QuestionStyle.missing => sample.equation('□'),
+      QuestionStyle.algebra => sample.equation('x'),
+    };
+  }
+
+  Future<void> openProgress() async {
+    final profile = currentLearner;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (routeContext) {
+          var filter = style;
+          return Scaffold(
+            appBar: AppBar(title: const Text('Progress')),
+            body: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      if (profile == null)
+                        const Text(
+                          'Finish a practice session to see your progress here.',
+                        )
+                      else
+                        StatefulBuilder(
+                          builder: (context, update) {
+                            (int, Set<int>) progressScope(Topic focus) {
+                              final latest =
+                                  history.reversed
+                                      .where(
+                                        (session) =>
+                                            session['topic'] == focus.name &&
+                                            (QuestionStyle.read(
+                                                      session['style'],
+                                                    ) ==
+                                                    QuestionStyle.facts) ==
+                                                (filter == QuestionStyle.facts),
+                                      )
+                                      .firstOrNull;
+                              if (latest == null) {
+                                return (rangeFor(focus), tablesFor(focus));
+                              }
+                              return (
+                                availableRange(
+                                  focus,
+                                  (latest['range'] as int? ?? rangeFor(focus))
+                                      .clamp(0, 2),
+                                ),
+                                access.full && focus.supportsTableSelection
+                                    ? (latest['tables'] as List? ?? [])
+                                        .whereType<int>()
+                                        .where(
+                                          (table) => table >= 2 && table <= 12,
+                                        )
+                                        .toSet()
+                                    : <int>{},
+                              );
+                            }
+
+                            ProgressReport reportForName(String name) {
+                              final focus = Topic.values.byName(name);
+                              final (selectedRange, tables) = progressScope(
+                                focus,
+                              );
+                              return reportFor(
+                                focus,
+                                selectedRange,
+                                tables: tables,
+                                questionStyle: filter,
+                              );
+                            }
+
+                            void launch(
+                              String name, [
+                              List<String> facts = const [],
+                            ]) {
+                              final focus = Topic.values.byName(name);
+                              final (selectedRange, tables) = progressScope(
+                                focus,
+                              );
+                              Navigator.pop(routeContext);
+                              start(
+                                override: profile.copyWith(
+                                  topic: focus,
+                                  ranges: {
+                                    ...profile.ranges,
+                                    name: selectedRange,
+                                  },
+                                  tables: {
+                                    ...profile.tables,
+                                    name: tables.toList(),
+                                  },
+                                ),
+                                questionStyle: filter,
+                                focusedFacts: facts,
+                              );
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    ChoiceChip(
+                                      label: const Text('Math facts'),
+                                      selected: filter == QuestionStyle.facts,
+                                      onSelected:
+                                          (_) => update(
+                                            () => filter = QuestionStyle.facts,
+                                          ),
+                                    ),
+                                    ChoiceChip(
+                                      label: const Text('Missing numbers'),
+                                      selected: filter != QuestionStyle.facts,
+                                      onSelected:
+                                          (_) => update(
+                                            () =>
+                                                filter = QuestionStyle.missing,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                                gap(),
+                                ParentProgress(
+                                  key: ValueKey(filter),
+                                  learner: profile.name,
+                                  topicLabel: profile.topic.label,
+                                  topic: profile.topic.name,
+                                  length:
+                                      filter == QuestionStyle.facts
+                                          ? lengthLabel
+                                          : '10 questions · At your pace',
+                                  report: reportForName(profile.topic.name),
+                                  reportFor: reportForName,
+                                  rangeFor: (name) {
+                                    final focus = Topic.values.byName(name);
+                                    final (
+                                      selectedRange,
+                                      tables,
+                                    ) = progressScope(focus);
+                                    return scope(focus, selectedRange, tables);
+                                  },
+                                  topics: {
+                                    for (final focus in Topic.values)
+                                      focus.name: focus.label,
+                                  },
+                                  onStart: () => launch(profile.topic.name),
+                                  onStartTopic: launch,
+                                  onReview: launch,
+                                  allSessions: List.of(history),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   List<Widget> content() {
     switch (screen) {
-      case Screen.welcome:
-        return [
-          title('Five calm minutes for faster math recall.'),
-          gap(),
-          const Text('Short practice for math your child has already learned.'),
-          gap(),
-          const Text('No ads. No account needed.'),
-          gap(32),
-          if (error != null) Text(error!),
-          action('Start', () => setState(() => screen = Screen.setup)),
-        ];
-      case Screen.setup:
-        return [
-          title('Set up first practice'),
-          gap(24),
-          TextField(
-            controller: name,
-            decoration: const InputDecoration(
-              labelText: 'Name or nickname (optional)',
-            ),
-          ),
-          gap(24),
-          DropdownButtonFormField<Topic>(
-            value: topic,
-            decoration: const InputDecoration(labelText: 'Focus'),
-            items:
-                Topic.values
-                    .map(
-                      (option) => DropdownMenuItem(
-                        value: option,
-                        child: Text(option.label),
-                      ),
-                    )
-                    .toList(),
-            onChanged: (value) => setState(() => topic = value!),
-          ),
-          gap(),
-          DropdownButtonFormField<bool>(
-            value: selfPaced,
-            decoration: const InputDecoration(labelText: 'Length'),
-            items: const [
-              DropdownMenuItem(value: false, child: Text('5 minutes')),
-              DropdownMenuItem(value: true, child: Text('At your pace')),
-            ],
-            onChanged: (value) => setState(() => selfPaced = value!),
-          ),
-          gap(32),
-          if (error != null) Text(error!),
-          action(
-            busy ? 'Preparing practice…' : 'Continue',
-            busy ? null : () => openParent(starting: true),
-          ),
-        ];
       case Screen.home:
-        if (!savedLearner) {
-          return [
-            title('Start practice'),
-            gap(),
-            const Text('Add a learner to begin.'),
-            gap(24),
-            action(
-              'Add Learner',
-              busy ? null : () => openParent(starting: false, adding: true),
-            ),
-            TextButton(
-              onPressed: busy ? null : () => openParent(starting: false),
-              child: const Text('Parent Area'),
-            ),
-            if (error != null) Text(error!),
-          ];
-        }
-        final last = history.isEmpty ? null : history.last['attempts'] as List;
+        final last = history.lastOrNull;
         return [
-          title(learner),
+          title(
+            savedLearner && learner != 'Learner' ? learner : 'Math Practice',
+          ),
           gap(24),
-          const Text('Today’s practice'),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    topic.label,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  Text(scope(topic, range, selectedTables)),
+                  Text(lengthLabel),
+                  gap(),
+                  action('Start Practice', busy ? null : start),
+                ],
+              ),
+            ),
+          ),
+          gap(12),
+          OutlinedButton(
+            onPressed: busy ? null : chooseMath,
+            child: const Text('Choose Math'),
+          ),
+          TextButton(
+            onPressed: busy ? null : () => openProgress(),
+            child: const Text('Progress'),
+          ),
+          if (last != null)
+            Center(
+              child: Text(
+                'Last session: ${correctCount(last['attempts'] as List)} '
+                'of ${(last['attempts'] as List).length} correct',
+              ),
+            ),
+          gap(),
+          TextButton(
+            onPressed: busy ? null : () => openParent(),
+            child: const Text('Parent Settings'),
+          ),
+          if (error != null) Text(error!),
+        ];
+      case Screen.change:
+        final choice = draft!;
+        final focus = choice.topic;
+        final selectedRange = availableRange(focus, choice.rangeFor(focus));
+        final tables = access.full ? choice.tablesFor(focus) : <int>{};
+        final paced = draftStyle != QuestionStyle.facts || choice.selfPaced;
+        final duration = access.full && choice.tenMinutes ? 10 : 5;
+        return [
+          Text(
+            'What do you want to practice?',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          gap(12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final option in Topic.values)
+                ChoiceChip(
+                  label: Text(option.label),
+                  selected: focus == option,
+                  onSelected:
+                      busy
+                          ? null
+                          : (_) => setState(
+                            () => draft = choice.copyWith(topic: option),
+                          ),
+                ),
+            ],
+          ),
+          gap(20),
+          for (final option in QuestionStyle.values)
+            RadioListTile<QuestionStyle>(
+              contentPadding: EdgeInsets.zero,
+              title: Text(option.label),
+              subtitle: Text(example(focus, option)),
+              value: option,
+              groupValue: draftStyle,
+              onChanged:
+                  busy
+                      ? null
+                      : (value) => setState(() {
+                        draftStyle = value!;
+                        if (value != QuestionStyle.facts) saveUsual = false;
+                      }),
+            ),
+          gap(12),
+          Text(
+            '${scope(focus, selectedRange, tables)} · '
+            '${paced ? '$defaultLength questions' : '$duration minutes'}',
+          ),
           gap(8),
-          title(topic.label),
-          if (selectedTables.isNotEmpty)
-            Text(topic.tablesLabel(selectedTables)),
-          Text(lengthLabel),
-          gap(24),
-          action('Start Practice', start),
+          action(
+            'Start Practice',
+            busy
+                ? null
+                : () => start(
+                  override: choice,
+                  questionStyle: draftStyle,
+                  remember: saveUsual,
+                ),
+          ),
           TextButton(
             onPressed:
                 busy
                     ? null
-                    : () {
-                      setState(() {
-                        draft = originalDraft = currentLearner;
-                        screen = Screen.change;
-                      });
-                    },
-            child: const Text('Change Practice'),
+                    : () => setState(
+                      () => showPracticeOptions = !showPracticeOptions,
+                    ),
+            child: Text(
+              showPracticeOptions
+                  ? 'Hide practice options'
+                  : 'Practice options',
+            ),
           ),
-          TextButton(
-            onPressed: busy ? null : () => openParent(starting: false),
-            child: const Text('Parent Area'),
-          ),
-          if (error != null) Text(error!),
-          if (last != null) ...[
-            gap(24),
-            const Text('Last session'),
-            Text('${correctCount(last)} of ${last.length} correct'),
+          if (showPracticeOptions) ...[
+            DropdownButtonFormField<int>(
+              key: ValueKey((focus, selectedRange, tables.isNotEmpty)),
+              value: tables.isEmpty ? selectedRange : -1,
+              decoration: const InputDecoration(labelText: 'Number range'),
+              items: [
+                if (tables.isNotEmpty)
+                  DropdownMenuItem(
+                    value: -1,
+                    child: Text(focus.tablesLabel(tables)),
+                  ),
+                for (var i = 0; i < focus.ranges.length; i++)
+                  if (availableRange(focus, i) == i)
+                    DropdownMenuItem(value: i, child: Text(focus.ranges[i])),
+              ],
+              onChanged:
+                  busy
+                      ? null
+                      : (value) {
+                        if (value == null || value == -1) return;
+                        setState(
+                          () =>
+                              draft = choice.copyWith(
+                                ranges: {...choice.ranges, focus.name: value},
+                                tables: {...choice.tables}..remove(focus.name),
+                              ),
+                        );
+                      },
+            ),
+            if (draftStyle == QuestionStyle.facts) ...[
+              gap(),
+              DropdownButtonFormField<int>(
+                value:
+                    choice.selfPaced
+                        ? 0
+                        : (access.full && choice.tenMinutes ? 10 : 5),
+                decoration: const InputDecoration(labelText: 'Session length'),
+                items: [
+                  const DropdownMenuItem(
+                    value: 0,
+                    child: Text('10 questions · At your pace'),
+                  ),
+                  const DropdownMenuItem(
+                    value: 5,
+                    child: Text('5 minutes · Timed'),
+                  ),
+                  if (access.full)
+                    const DropdownMenuItem(
+                      value: 10,
+                      child: Text('10 minutes · Timed'),
+                    ),
+                ],
+                onChanged:
+                    busy
+                        ? null
+                        : (value) => setState(
+                          () =>
+                              draft = choice.copyWith(
+                                selfPaced: value == 0,
+                                tenMinutes: value == 10,
+                              ),
+                        ),
+              ),
+              if (savedLearner)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Make this my usual practice'),
+                  value: saveUsual,
+                  onChanged:
+                      busy
+                          ? null
+                          : (value) => setState(() => saveUsual = value),
+                ),
+            ],
+            TextButton(
+              onPressed: busy ? null : () => openParent(changing: savedLearner),
+              child: const Text('Parent options'),
+            ),
           ],
-        ];
-      case Screen.change:
-        return [
-          title('Change Practice'),
-          gap(24),
-          changePanel(onStart: () => start(override: draft)),
-          TextButton(
-            onPressed:
-                busy ? null : () => openParent(starting: false, changing: true),
-            child: const Text('Parent options'),
-          ),
           if (error != null) Text(error!),
         ];
       case Screen.result:
@@ -944,39 +1370,59 @@ class _PracticeFlowState extends State<PracticeFlow>
             observed.entries.firstOrNull;
         final remembered =
             report.laterRecall.where(observed.containsKey).firstOrNull;
-        final nextTopic = currentLearner?.topic ?? topic;
-        final next = reportFor(
-          nextTopic,
-          rangeFor(nextTopic),
-          tables: tablesFor(nextTopic),
+        final reviewFacts = report.reviewExamples;
+        final sessionChoice = currentLearner?.copyWith(
+          topic: topic,
+          ranges: {...?currentLearner?.ranges, topic.name: range},
+          tables: {
+            ...?currentLearner?.tables,
+            topic.name: selectedTables.toList(),
+          },
         );
         return [
-          title(partial ? 'Practice ended early' : 'Practice complete'),
-          Text('${topic.label} · $lengthLabel'),
+          title(
+            partial
+                ? (restoredSession
+                    ? 'Practice recovered'
+                    : 'Practice ended early')
+                : 'Practice complete',
+          ),
+          Text('${topic.label} · ${style.label}'),
           gap(24),
-          Text('${correctCount(attempts)} of ${attempts.length} correct'),
+          Text(
+            '${correctCount(attempts)} of ${attempts.length} correct',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
           if (remembered != null) ...[
-            gap(16),
+            gap(12),
             Text(
-              '$remembered: missed on an earlier day, then correct on the first try.',
+              'You remembered $remembered after missing it on an earlier day.',
             ),
           ] else if (example != null) ...[
-            gap(16),
-            Text(
-              example.value == 1
-                  ? '${example.key}: answered correctly this session.'
-                  : '${example.key}: answered correctly ${example.value} times this session.',
-            ),
+            gap(12),
+            Text('You got ${example.key} right.'),
           ],
           gap(24),
-          const Text('Next practice'),
-          Text(nextTopic.label),
-          Text(next.nextPractice),
-          for (final fact in next.reviewExamples)
-            Text('$fact: ${next.reasons[fact]}.'),
-          gap(32),
           if (error != null) Text(error!),
-          action('Done', busy ? null : () => setState(backHome)),
+          if (reviewFacts.isNotEmpty && sessionChoice != null) ...[
+            Text('Practice again: ${reviewFacts.join(' and ')}'),
+            gap(12),
+            action(
+              'Review ${reviewFacts.length} ${reviewFacts.length == 1 ? 'fact' : 'facts'}',
+              busy
+                  ? null
+                  : () => start(
+                    override: sessionChoice,
+                    questionStyle: style,
+                    focusedFacts: reviewFacts,
+                  ),
+            ),
+            TextButton(
+              onPressed: busy ? null : () => setState(backHome),
+              child: const Text('Done'),
+            ),
+          ] else
+            action('Done', busy ? null : () => setState(backHome)),
         ];
       case Screen.practice:
         if (paused) {
@@ -992,17 +1438,41 @@ class _PracticeFlowState extends State<PracticeFlow>
             TextButton(onPressed: end, child: const Text('End Session')),
           ];
         }
+        final target = reviewLength ?? defaultLength;
+        final number = min(
+          target,
+          attempts.length + (feedback == null ? 1 : 0),
+        );
         final progress =
             selfPaced
-                ? attempts.length / (reviewLength ?? 10)
+                ? attempts.length / target
                 : activeTime.elapsedMilliseconds / length.inMilliseconds;
+        final compact = MediaQuery.sizeOf(context).height < 720;
+        final blank =
+            input.isNotEmpty
+                ? input
+                : (style == QuestionStyle.algebra ? 'x' : '□');
+        final equation = problem.equation(
+          feedback == null ? blank : '${problem.answer}',
+        );
         return [
           Row(
             children: [
               Expanded(
-                child: LinearProgressIndicator(
-                  value: progress.clamp(0.0, 1.0),
-                  semanticsLabel: 'Session progress',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      selfPaced
+                          ? 'Question $number of $target'
+                          : 'Timed practice',
+                    ),
+                    gap(6),
+                    LinearProgressIndicator(
+                      value: progress.clamp(0.0, 1.0),
+                      semanticsLabel: 'Session progress',
+                    ),
+                  ],
                 ),
               ),
               IconButton(
@@ -1012,48 +1482,34 @@ class _PracticeFlowState extends State<PracticeFlow>
               ),
             ],
           ),
-          gap(36),
-          Center(
+          gap(compact ? 16 : 28),
+          Semantics(
+            liveRegion: true,
+            label: equation.replaceAll('□', 'blank'),
+            excludeSemantics: true,
             child: Text(
-              problem.$1,
-              style: Theme.of(context).textTheme.displayMedium,
-            ),
-          ),
-          gap(),
-          Center(
-            child: Semantics(
-              label: 'Answer',
-              child: Text(
-                input.isEmpty ? '—' : input,
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
+              equation,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.displaySmall,
             ),
           ),
           gap(8),
           Center(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                ExcludeSemantics(
-                  child: Opacity(
-                    opacity: 0,
-                    child: Text(
-                      '${problem.$1} = ${problem.$2}',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
-                if (feedback != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(feedback!, textAlign: TextAlign.center),
-                  ),
-              ],
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                feedback ??
+                    (style == QuestionStyle.algebra
+                        ? 'What number is x?'
+                        : 'Type the missing number.'),
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
           if (error != null) Text(error!),
-          gap(24),
+          gap(compact ? 8 : 20),
           PracticeKeypad(
+            maxKeySize: compact ? 60 : 76,
             input: input,
             locked: feedback != null,
             onKey: (key) {
@@ -1066,11 +1522,14 @@ class _PracticeFlowState extends State<PracticeFlow>
               );
             },
           ),
-          gap(),
+          gap(8),
           if (feedback != null && feedbackEnd == null)
-            action('Next', advance)
+            action('Next question', advance)
           else
-            action('Submit', input.isEmpty || feedback != null ? null : submit),
+            action(
+              'Check answer',
+              input.isEmpty || feedback != null ? null : submit,
+            ),
         ];
     }
   }
@@ -1084,13 +1543,11 @@ class _PracticeFlowState extends State<PracticeFlow>
     },
     child: Scaffold(
       appBar:
-          screen == Screen.setup
+          screen == Screen.change
               ? AppBar(
+                title: const Text('Choose Math'),
                 leading: BackButton(
-                  onPressed:
-                      busy
-                          ? null
-                          : () => setState(() => screen = Screen.welcome),
+                  onPressed: busy ? null : () => setState(backHome),
                 ),
               )
               : null,

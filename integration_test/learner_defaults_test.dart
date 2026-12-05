@@ -77,14 +77,14 @@ void main() {
     Future<void> tap(String label) => press(find.text(label).last);
     Future<void> back() => press(find.byType(BackButton));
     Future<void> unlock() async {
-      await tap('Parent Area');
+      await tap('Parent Settings');
       await tester.enterText(find.byType(TextField), '741586');
       await tap('Continue');
       await waitFor('Practice Defaults');
     }
 
     await tester.pumpWidget(FluencyApp(preferences: preferences));
-    await waitFor('Last session');
+    await waitFor('Last session: 0 of 1 correct');
     await unlock();
     await tap('Learners');
     await tap('Add Learner');
@@ -121,10 +121,10 @@ void main() {
     await tap('Show Recent Practice');
     await tap('Review These Facts');
     for (var i = 0; i < 5; i++) {
-      if (i == 0 || i == 4) await waitFor('2 × 2');
+      if (i == 0 || i == 4) await waitFor('2 × 2 = □');
       await tap('4');
-      await tap('Submit');
-      await tap('Next');
+      await tap('Check answer');
+      await tap('Next question');
     }
     await waitFor('Practice complete');
     expect(find.textContaining('of 5 correct'), findsOneWidget);
@@ -201,11 +201,11 @@ void main() {
     await waitFor('No learners yet.');
     await back();
     await back();
-    await waitFor('Add a learner to begin.');
+    await waitFor('Math Practice');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(FluencyApp(preferences: preferences));
-    await waitFor('Add a learner to begin.');
-    expect(find.text('Start Practice'), findsNothing);
+    await waitFor('Math Practice');
+    expect(find.text('Start Practice'), findsOneWidget);
     final settings = jsonDecode(
       (await preferences.getString('practice_device_settings'))!,
     );

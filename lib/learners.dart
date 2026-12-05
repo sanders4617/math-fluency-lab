@@ -576,7 +576,11 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     }
     final full = widget.fullAccess?.call() ?? false;
     final canOfferPaid = widget.onUpgrade != null;
-    final range = full ? learner.rangeFor(learner.topic) : 0;
+    final requestedRange = learner.rangeFor(learner.topic);
+    final range =
+        full || learner.topic.supportsTableSelection || requestedRange < 2
+            ? requestedRange
+            : 1;
     final tables = full ? learner.tablesFor(learner.topic) : <int>{};
     final minutes =
         learner.selfPaced
@@ -619,23 +623,29 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
           subtitle: Text(
             tables.isEmpty ? learner.topic.ranges[range] : 'Custom tables',
           ),
-          trailing:
-              full || canOfferPaid ? const Icon(Icons.chevron_right) : null,
+          trailing: const Icon(Icons.chevron_right),
           onTap:
-              busy || !(full || canOfferPaid)
+              busy
                   ? null
                   : () => choose(
                     'Range',
                     {
                       for (var i = 0; i < learner.topic.ranges.length; i++)
-                        i: learner.topic.ranges[i],
+                        if (i < 2 ||
+                            learner.topic.supportsTableSelection ||
+                            full ||
+                            canOfferPaid)
+                          i: learner.topic.ranges[i],
                     },
                     tables.isEmpty ? range : -1,
                     (value) => learner.copyWith(
                       ranges: {...learner.ranges, learner.topic.name: value},
                       tables: {...learner.tables}..remove(learner.topic.name),
                     ),
-                    locked: full ? const {} : const {1, 2},
+                    locked:
+                        full || learner.topic.supportsTableSelection
+                            ? const {}
+                            : const {2},
                   ),
         ),
         if (learner.topic.supportsTableSelection && (full || canOfferPaid)) ...[

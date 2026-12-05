@@ -166,6 +166,7 @@ class _ParentPinScreenState extends State<ParentPinScreen>
   late _Step step = widget.setup ? _Step.create : _Step.gate;
   String? pin, code, error;
   bool busy = false, saved = false, relock = false;
+  late bool creatingFirstPin = widget.setup;
   late _Step adultDestination =
       widget.openChange
           ? _Step.change
@@ -217,7 +218,7 @@ class _ParentPinScreenState extends State<ParentPinScreen>
         state != AppLifecycleState.paused) {
       return;
     }
-    if (!widget.setup &&
+    if (!creatingFirstPin &&
         (step == _Step.parent ||
             detail ||
             step == _Step.current ||
@@ -310,8 +311,9 @@ class _ParentPinScreenState extends State<ParentPinScreen>
         await widget.credentials.replace(pin!, code!);
         if (!mounted) return;
         pin = code = null;
-        if (widget.setup) {
-          Navigator.pop(context, true);
+        if (creatingFirstPin) {
+          creatingFirstPin = false;
+          go(adultDestination);
         } else {
           go(_Step.gate);
         }
@@ -362,7 +364,7 @@ class _ParentPinScreenState extends State<ParentPinScreen>
       _Step.gate => 'Enter Parent PIN',
       _Step.recovery => 'Enter Recovery Code',
       _Step.current => 'Enter Current PIN',
-      _Step.create => widget.setup ? 'Create Parent PIN' : 'Create New PIN',
+      _Step.create => creatingFirstPin ? 'Create Parent PIN' : 'Create New PIN',
       _Step.confirm => 'Confirm Parent PIN',
       _Step.save => 'Save Recovery Code',
       _Step.parent => 'Parent Area',
@@ -564,7 +566,7 @@ class _ParentPinScreenState extends State<ParentPinScreen>
                       busy || (step == _Step.save && !saved) ? null : proceed,
                   child: Text(
                     step == _Step.save
-                        ? (widget.setup ? 'Start Practice' : 'Save New PIN')
+                        ? (creatingFirstPin ? 'Save PIN' : 'Save New PIN')
                         : 'Continue',
                   ),
                 ),

@@ -6,16 +6,24 @@ class ProgressReport {
     String topic, {
     bool Function(String)? includes,
     this.poolSize,
+    bool Function(Map<String, dynamic>)? includeSession,
     DateTime? now,
   }) : recent =
            history.reversed
-               .where((entry) => entry['topic'] == topic)
+               .where(
+                 (entry) =>
+                     entry['topic'] == topic &&
+                     (includeSession?.call(entry) ?? true),
+               )
                .take(3)
                .toList() {
     final byFact = <String, List<List<Map<String, dynamic>>>>{};
     final days = <String, Map<DateTime, List<bool>>>{};
     final today = _day(now ?? DateTime.now());
-    for (final session in history.where((entry) => entry['topic'] == topic)) {
+    for (final session in history.where(
+      (entry) =>
+          entry['topic'] == topic && (includeSession?.call(entry) ?? true),
+    )) {
       final date = DateTime.tryParse(session['date'] as String? ?? '');
       final facts = <String, List<Map<String, dynamic>>>{};
       for (final raw in session['attempts'] as List) {
@@ -217,12 +225,17 @@ class _ParentProgressState extends State<ParentProgress> {
             ? ''
             : ' · ${other[0].toUpperCase()}${other.substring(1)}';
     final partial = session['partial'] == true ? ' · Partial' : '';
+    final style = switch (session['style']) {
+      'algebra' => ' · Find x',
+      'missing' => ' · Missing numbers',
+      _ => '',
+    };
     final focused = session['reviewLength'] is int ? ' · Focused review' : '';
     final dateLabel =
         date == null
             ? ''
             : MaterialLocalizations.of(context).formatShortDate(date);
-    return '$dateLabel$otherLabel$focused$partial\n$correct of ${items.length} correct';
+    return '$dateLabel$otherLabel$style$focused$partial\n$correct of ${items.length} correct';
   }
 
   @override

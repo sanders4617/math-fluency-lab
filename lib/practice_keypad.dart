@@ -6,9 +6,11 @@ class PracticeKeypad extends StatelessWidget {
     required this.input,
     required this.locked,
     required this.onKey,
+    this.maxKeySize = 76,
   });
 
   final String input;
+  final double maxKeySize;
   final bool locked;
   final ValueChanged<String> onKey;
 
@@ -17,7 +19,7 @@ class PracticeKeypad extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = ((constraints.maxWidth - 16) / 3).clamp(48.0, 76.0);
+        final size = ((constraints.maxWidth - 16) / 3).clamp(48.0, maxKeySize);
         return Column(
           children: [
             for (final row in ['123', '456', '789', ' 0<'])

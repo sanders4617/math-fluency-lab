@@ -343,12 +343,12 @@ class _PurchasePanelState extends State<PurchasePanel> {
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const Text(
-            'All learners on this device can choose specific tables, use wider ranges, and practice for 10 minutes.',
+            'All learners on this device can choose specific tables, practice addition and subtraction up to 100, and practice for 10 minutes.',
           ),
         ] else ...[
           Text('Full access', style: Theme.of(context).textTheme.headlineSmall),
           const Text(
-            'Choose specific multiplication and division tables, unlock wider ranges, and use 10-minute sessions for every learner on this device.',
+            'Choose specific multiplication and division tables, practice addition and subtraction up to 100, and use 10-minute sessions for every learner on this device.',
           ),
           const SizedBox(height: 24),
           if (widget.store.available || widget.store.live) ...[

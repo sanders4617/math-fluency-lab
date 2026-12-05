@@ -31,18 +31,24 @@ prototype sits outside this directory.
 
 ## First iPhone test
 
-1. Confirm free practice works before opening the Parent Area.
-2. In **Parent Area → Purchase & Restore**, confirm the App Store price appears
+1. On a fresh install, tap **Start Practice** and confirm the first of ten
+   addition questions opens without a PIN. Finish a session, follow **Review**
+   when offered, and open **Progress** from Home.
+2. In **Choose Math**, try a missing-number and a **Find x** session across
+   the four operations. Check the answer and correction on a compact iPhone,
+   then check that **Progress → Missing numbers** shows the session. Verify
+   that widening the range and changing the length keep the scope you chose.
+3. In **Parent Settings → Purchase & Restore**, confirm the App Store price appears
    and the store sheet opens. Cancel once and confirm starter access still works.
-3. Complete the TestFlight sandbox purchase. Re-enter the Parent PIN if the
-   app relocked during the Apple sheet. Confirm wider ranges and ten minutes
+4. Complete the TestFlight sandbox purchase. Re-enter the Parent PIN if the
+   app relocked during the Apple sheet. Confirm custom tables and ten minutes
    are available and that the paid unlock survives relaunch.
-4. Exercise Restore Purchase with a matching purchase account. Confirm it
+5. Exercise Restore Purchase with a matching purchase account. Confirm it
    unlocks access, reports an already-active purchase, or leaves access intact
    if the operation fails. Confirm local history is independent of restore.
-5. Check device behavior with no connection after a purchase and after a
+6. Check device behavior with no connection after a purchase and after a
    cold launch. Check pending approval where the sandbox account allows it.
-6. Use a separate test install for clean-restore testing. Deleting the app
+7. Use a separate test install for clean-restore testing. Deleting the app
    can remove local learner data.
 
 The Android debug simulator remains independent of StoreKit. The app uses

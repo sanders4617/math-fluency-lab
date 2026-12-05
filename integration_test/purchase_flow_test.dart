@@ -65,10 +65,16 @@ void main() {
       }
 
       await tester.pumpWidget(FluencyApp(preferences: preferences));
-      await tap('Change Practice');
-      await tap('Length');
-      expect(find.text('10 minutes'), findsNothing);
-      await tap('At your pace');
+      await tap('Choose Math');
+      await tap('Practice options');
+      expect(find.text('10 minutes · Timed'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Session length'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tap('5 minutes · Timed');
+      await tap('10 questions · At your pace');
       expect(find.text(r'$9.99'), findsNothing);
       await tap('Parent options');
       await unlock();
@@ -114,7 +120,7 @@ void main() {
       await tap('10 minutes');
       await tap('Start Practice');
       await tap('1');
-      await tap('Submit');
+      await tap('Check answer');
       final record =
           jsonDecode((await preferences.getString('practice_record'))!) as Map;
       expect(record['pending']['minutes'], 10);
@@ -131,7 +137,7 @@ void main() {
       await tap('End Session');
       await tap('Done');
       expect(find.text('Tables: 7, 8'), findsNothing);
-      await tap('Parent Area');
+      await tap('Parent Settings');
       await unlock();
       await tap('Practice Defaults');
       await tap('Choose Tables');
