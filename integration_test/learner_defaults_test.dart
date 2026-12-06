@@ -148,6 +148,7 @@ void main() {
     await tap('Practice sound');
     await tester.pumpAndSettle();
     await tap('Reduce motion');
+    await tap('Automatically show next question');
     await back();
     await tap('Settings');
     await waitFor('Practice sound');
@@ -155,7 +156,7 @@ void main() {
       tester
           .widgetList<SwitchListTile>(find.byType(SwitchListTile))
           .map((item) => item.value),
-      [true, true],
+      [true, true, true],
     );
     await back();
     await tap('Privacy & Data');
@@ -209,6 +210,10 @@ void main() {
     final settings = jsonDecode(
       (await preferences.getString('practice_device_settings'))!,
     );
-    expect(settings, {'sound': true, 'reduceMotion': true});
+    expect(settings, {
+      'sound': true,
+      'reduceMotion': true,
+      'autoAdvance': true,
+    });
   });
 }

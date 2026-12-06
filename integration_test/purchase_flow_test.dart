@@ -65,7 +65,7 @@ void main() {
       }
 
       await tester.pumpWidget(FluencyApp(preferences: preferences));
-      await tap('Choose Math');
+      await tap('Practice Settings');
       await tap('Practice options');
       expect(find.text('10 minutes · Timed'), findsNothing);
       await tester.scrollUntilVisible(

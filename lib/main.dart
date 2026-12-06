@@ -395,6 +395,23 @@ class _PracticeFlowState extends State<PracticeFlow>
     if (mounted) setState(() => deviceSettings = next);
   }
 
+  Future<void> setAutoAdvance(bool value) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await saveDeviceSettings(deviceSettings.copyWith(autoAdvance: value));
+    } catch (_) {
+      if (mounted) {
+        setState(() => error = 'Couldn’t save this change. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> deleteHistory(String id) async {
     final current = currentProfiles;
     if (!current.any((profile) => profile.id == id)) {
@@ -857,14 +874,13 @@ class _PracticeFlowState extends State<PracticeFlow>
         SystemSound.play(SystemSoundType.click).catchError((Object _) {}),
       );
     }
-    final manualFeedback =
-        selfPaced || MediaQuery.of(context).accessibleNavigation;
+    final accessibleNavigation = MediaQuery.of(context).accessibleNavigation;
     setState(() {
       attempts.add({
         'prompt': problem.keyFor(style),
         'answer': int.parse(input),
         'correct': correct,
-        if (timingEligible && !manualFeedback)
+        if (timingEligible && !selfPaced && !accessibleNavigation)
           'responseMs': (activeTime.elapsed - problemStarted).inMilliseconds,
       });
       final hint = problem.hint;
@@ -879,7 +895,7 @@ class _PracticeFlowState extends State<PracticeFlow>
           !sessionReview.contains(problem.keyFor(style))) {
         sessionReview.add(problem.keyFor(style));
       }
-      if (!manualFeedback) {
+      if (deviceSettings.autoAdvance && !accessibleNavigation) {
         feedbackEnd =
             activeTime.elapsed + Duration(milliseconds: correct ? 600 : 2000);
       }
@@ -1269,7 +1285,7 @@ class _PracticeFlowState extends State<PracticeFlow>
           gap(12),
           OutlinedButton(
             onPressed: busy ? null : chooseMath,
-            child: const Text('Choose Math'),
+            child: const Text('Practice Settings'),
           ),
           TextButton(
             onPressed: busy ? null : () => openProgress(),
@@ -1476,6 +1492,10 @@ class _PracticeFlowState extends State<PracticeFlow>
               child: const Text('Parent options'),
             ),
           ],
+          AutoAdvanceSwitch(
+            value: deviceSettings.autoAdvance,
+            onChanged: busy ? null : setAutoAdvance,
+          ),
           if (error != null) Text(error!),
         ];
       case Screen.result:
@@ -1671,7 +1691,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       appBar:
           screen == Screen.change
               ? AppBar(
-                title: const Text('Choose Math'),
+                title: const Text('Practice Settings'),
                 leading: BackButton(
                   onPressed: busy ? null : () => setState(backHome),
                 ),

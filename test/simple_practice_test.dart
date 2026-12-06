@@ -107,7 +107,7 @@ void main() {
       final prefs = MemoryPreferences();
       await tester.pumpWidget(FluencyApp(preferences: prefs));
       await tester.pumpAndSettle();
-      await tap(tester, 'Choose Math');
+      await tap(tester, 'Practice Settings');
       await tap(tester, 'Division');
       expect(find.text('Find x'), findsNothing);
       await tap(tester, 'Find the Missing Number');
@@ -180,7 +180,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(FluencyApp(preferences: prefs));
     await tester.pumpAndSettle();
-    await tap(tester, 'Choose Math');
+    await tap(tester, 'Practice Settings');
     await tap(tester, 'Practice options');
     await tap(tester, 'Choose Specific Numbers');
     await tap(tester, '7');
@@ -202,6 +202,50 @@ void main() {
     expect(find.text('Numbers: 7'), findsOneWidget);
   });
 
+  testWidgets('Auto-advance is optional, saved, and works after feedback', (
+    tester,
+  ) async {
+    final prefs = MemoryPreferences();
+    prefs.values['practice_device_settings'] = jsonEncode({
+      'sound': false,
+      'reduceMotion': true,
+    });
+    await tester.pumpWidget(FluencyApp(preferences: prefs));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Practice Settings');
+    expect(find.text('Tap Next question after feedback.'), findsOneWidget);
+    await tap(tester, 'Automatically show next question');
+    expect(
+      find.text('The next question appears after feedback.'),
+      findsOneWidget,
+    );
+    expect(jsonDecode(prefs.values['practice_device_settings']!), {
+      'sound': false,
+      'reduceMotion': true,
+      'autoAdvance': true,
+    });
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(FluencyApp(preferences: prefs));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Start Practice');
+    final pattern = RegExp(r'^(\d+) \+ (\d+) = □$');
+    final equation = tester.widget<Text>(find.textContaining(pattern)).data!;
+    final terms = pattern.firstMatch(equation)!;
+    final answer = int.parse(terms[1]!) + int.parse(terms[2]!);
+    for (final digit in '$answer'.split('')) {
+      await tap(tester, digit);
+    }
+    await tap(tester, 'Check answer');
+    expect(find.text('Correct!'), findsOneWidget);
+    expect(find.text('Next question'), findsNothing);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 750)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Question 2 of 10'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Custom tables survive changing only the session length', (
     tester,
   ) async {
@@ -219,7 +263,7 @@ void main() {
     await tester.pumpWidget(FluencyApp(preferences: prefs));
     await tester.pumpAndSettle();
     expect(find.text('Tables: 7, 8'), findsOneWidget);
-    await tap(tester, 'Choose Math');
+    await tap(tester, 'Practice Settings');
     await tap(tester, 'Practice options');
     await tester.scrollUntilVisible(
       find.text('Session length'),
