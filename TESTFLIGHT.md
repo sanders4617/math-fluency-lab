@@ -34,10 +34,12 @@ prototype sits outside this directory.
 1. On a fresh install, tap **Start Practice** and confirm the first of ten
    addition questions opens without a PIN. Finish a session, follow **Review**
    when offered, and open **Progress** from Home.
-2. In **Choose Math**, try a missing-number and a **Find x** session across
-   the four operations. Check the answer and correction on a compact iPhone,
-   then check that **Progress → Missing numbers** shows the session. Verify
-   that widening the range and changing the length keep the scope you chose.
+2. In **Choose Math**, try **Find the Missing Number** for all four
+   operations. Confirm the first three questions use a box and question four
+   introduces x with an explanation. Check **Progress → Missing numbers**.
+   Under **Practice options → Choose Specific Numbers**, pick a single number
+   and then several numbers. Check the equations use those choices and that
+   selecting a regular range replaces the custom selection.
 3. In **Parent Settings → Purchase & Restore**, confirm the App Store price appears
    and the store sheet opens. Cancel once and confirm starter access still works.
 4. Complete the TestFlight sandbox purchase. Re-enter the Parent PIN if the

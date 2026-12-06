@@ -25,21 +25,16 @@ void main() {
     'All missing-number equations have one nonnegative integer solution',
     () {
       for (final topic in Topic.values) {
-        final questions = practiceQuestions(
-          topic,
-          2,
-          {},
-          QuestionStyle.missing,
-        );
-        final algebra = practiceQuestions(topic, 2, {}, QuestionStyle.algebra);
-        expect(
-          questions.map((item) => item.key),
-          algebra.map((item) => item.key),
-        );
-        expect(
-          questions.map((item) => item.key).toSet(),
-          hasLength(questions.length),
-        );
+        final questions = [
+          ...practiceQuestions(topic, 2, {}, QuestionStyle.missing),
+          ...practiceQuestions(
+            topic,
+            2,
+            {},
+            QuestionStyle.missing,
+            numbers: {0, 1, 7},
+          ),
+        ];
         for (final question in questions) {
           bool solves(int value) {
             final a =
@@ -50,11 +45,15 @@ void main() {
                 question.missing == EquationPosition.right
                     ? value
                     : question.right;
+            final result =
+                question.missing == EquationPosition.result
+                    ? value
+                    : question.result;
             return switch (topic) {
-              Topic.addition => a + b == question.result,
-              Topic.subtraction => a - b == question.result,
-              Topic.multiplication => a * b == question.result,
-              Topic.division => b != 0 && a == b * question.result,
+              Topic.addition => a + b == result,
+              Topic.subtraction => a - b == result,
+              Topic.multiplication => a * b == result,
+              Topic.division => b != 0 && a == b * result,
             };
           }
 
@@ -103,30 +102,105 @@ void main() {
   });
 
   testWidgets(
-    'Find x records its own practice and keeps the selected operation',
+    'Missing numbers start with a box and introduce x on question four',
     (tester) async {
       final prefs = MemoryPreferences();
       await tester.pumpWidget(FluencyApp(preferences: prefs));
       await tester.pumpAndSettle();
       await tap(tester, 'Choose Math');
       await tap(tester, 'Division');
-      await tap(tester, 'Find x');
+      expect(find.text('Find x'), findsNothing);
+      await tap(tester, 'Find the Missing Number');
       await tap(tester, 'Start Practice');
       expect(find.text('Question 1 of 10'), findsOneWidget);
       expect(
+        find.textContaining(RegExp(r'^(□|\d+) ÷ (□|\d+) = \d+$')),
+        findsOneWidget,
+      );
+      for (var i = 0; i < 3; i++) {
+        await tap(tester, '2');
+        await tap(tester, 'Check answer');
+        await tap(tester, 'Next question');
+      }
+      expect(find.text('Question 4 of 10'), findsOneWidget);
+      expect(
         find.textContaining(RegExp(r'^(x|\d+) ÷ (x|\d+) = \d+$')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('x is another way to show the missing number'),
         findsOneWidget,
       );
       await tap(tester, '2');
       await tap(tester, 'Check answer');
       final record = jsonDecode(prefs.values['practice_record']!) as Map;
       final pending = record['pending'] as Map;
-      expect(pending['style'], 'algebra');
+      expect(pending['style'], 'missing');
       expect(pending['topic'], 'division');
-      expect(pending['attempts'].single['prompt'], contains('□'));
+      expect(pending['attempts'].last['prompt'], contains('□'));
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  test('Specific numbers restrict the fact inputs for all four operations', () {
+    const selected = {3, 7};
+    for (final topic in Topic.values) {
+      for (final style in QuestionStyle.values) {
+        final questions = practiceQuestions(
+          topic,
+          0,
+          {},
+          style,
+          numbers: selected,
+        );
+        expect(questions, isNotEmpty);
+        for (final question in questions) {
+          expect(
+            selected,
+            contains(topic == Topic.division ? question.result : question.left),
+          );
+          expect(selected, contains(question.right));
+        }
+        expect(
+          questions.map((item) => item.keyFor(style)).toSet(),
+          hasLength(questions.length),
+        );
+      }
+    }
+    expect(QuestionStyle.read('algebra'), QuestionStyle.missing);
+  });
+
+  testWidgets('A single selected number can be used for an entire session', (
+    tester,
+  ) async {
+    final prefs = MemoryPreferences();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(FluencyApp(preferences: prefs));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Choose Math');
+    await tap(tester, 'Practice options');
+    await tap(tester, 'Choose Specific Numbers');
+    await tap(tester, '7');
+    await tap(tester, 'Use numbers');
+    expect(find.text('Numbers: 7 · 10 questions'), findsOneWidget);
+    await tap(tester, 'Start Practice');
+    for (var i = 0; i < 10; i++) {
+      expect(find.text('7 + 7 = □'), findsOneWidget);
+      await tap(tester, '1');
+      await tap(tester, '4');
+      await tap(tester, 'Check answer');
+      await tap(tester, 'Next question');
+    }
+    expect(find.text('10 of 10 correct'), findsOneWidget);
+    await tap(tester, 'Done');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(FluencyApp(preferences: prefs));
+    await tester.pumpAndSettle();
+    expect(find.text('Numbers: 7'), findsOneWidget);
+  });
 
   testWidgets('Custom tables survive changing only the session length', (
     tester,

@@ -14,6 +14,22 @@ enum Topic {
     return 'Tables: ${sorted.join(', ')}';
   }
 
+  int get minimumNumber => this == division ? 1 : 0;
+  int get maximumNumber => supportsTableSelection ? 12 : 20;
+
+  Set<int> validNumbers(Iterable<int> numbers) =>
+      numbers
+          .where((number) => number >= minimumNumber && number <= maximumNumber)
+          .toSet();
+
+  String get numberPickerHelp => switch (this) {
+    addition => 'Pick the numbers to add together.',
+    subtraction => 'Pick the numbers to subtract from one another.',
+    multiplication => 'Pick the numbers to multiply together.',
+    division =>
+      'Pick the divisors and answers. The app makes the starting numbers.',
+  };
+
   List<String> get ranges => switch (this) {
     addition => [starterRange, 'Answers up to 20', 'Answers up to 100'],
     subtraction => [
@@ -36,6 +52,7 @@ class Learner {
     this.tenMinutes = false,
     this.ranges = const {},
     this.tables = const {},
+    this.numbers = const {},
     this.history = const [],
   });
 
@@ -44,7 +61,20 @@ class Learner {
   final bool selfPaced;
   final bool tenMinutes;
   final Map<String, int> ranges;
-  final Map<String, List<int>> tables;
+  final Map<String, List<int>> tables, numbers;
+  Set<int> numbersFor(Topic focus) =>
+      focus.validNumbers(numbers[focus.name] ?? []);
+
+  Learner withNumbers(Set<int> selected) => copyWith(
+    numbers: {...numbers, topic.name: selected.toList()..sort()},
+    tables: {...tables}..remove(topic.name),
+  );
+
+  Learner withRange(int range) => copyWith(
+    ranges: {...ranges, topic.name: range},
+    numbers: {...numbers}..remove(topic.name),
+    tables: {...tables}..remove(topic.name),
+  );
   Set<int> tablesFor(Topic focus) =>
       (tables[focus.name] ?? [])
           .where((table) => table >= 2 && table <= 12)
@@ -68,6 +98,9 @@ class Learner {
       tables: (json['tables'] as Map<String, dynamic>? ?? {}).map(
         (key, value) => MapEntry(key, (value as List).cast<int>()),
       ),
+      numbers: (json['numbers'] as Map<String, dynamic>? ?? {}).map(
+        (key, value) => MapEntry(key, (value as List).cast<int>()),
+      ),
       history: (json['history'] as List).cast<Map<String, dynamic>>(),
     );
   }
@@ -81,6 +114,7 @@ class Learner {
     'tenMinutes': tenMinutes,
     'ranges': ranges,
     'tables': tables,
+    'numbers': numbers,
     'history': history,
   };
 
@@ -91,6 +125,7 @@ class Learner {
     bool? tenMinutes,
     Map<String, int>? ranges,
     Map<String, List<int>>? tables,
+    Map<String, List<int>>? numbers,
     List<Map<String, dynamic>>? history,
   }) => Learner(
     id: id,
@@ -101,7 +136,74 @@ class Learner {
     tenMinutes: tenMinutes ?? this.tenMinutes,
     ranges: ranges ?? this.ranges,
     tables: tables ?? this.tables,
+    numbers: numbers ?? this.numbers,
     history: history ?? this.history,
+  );
+}
+
+String numbersLabel(Set<int> numbers) =>
+    'Numbers: ${(numbers.toList()..sort()).join(', ')}';
+
+Future<Set<int>?> pickPracticeNumbers(
+  BuildContext context,
+  Topic topic,
+  Set<int> current,
+) {
+  final chosen = {...current};
+  return showDialog<Set<int>>(
+    context: context,
+    builder:
+        (context) => StatefulBuilder(
+          builder:
+              (context, update) => AlertDialog(
+                title: const Text('Choose Specific Numbers'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(topic.numberPickerHelp),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (
+                            var number = topic.minimumNumber;
+                            number <= topic.maximumNumber;
+                            number++
+                          )
+                            FilterChip(
+                              label: Text('$number'),
+                              selected: chosen.contains(number),
+                              onSelected:
+                                  (selected) => update(() {
+                                    if (selected) {
+                                      chosen.add(number);
+                                    } else {
+                                      chosen.remove(number);
+                                    }
+                                  }),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed:
+                        chosen.isEmpty
+                            ? null
+                            : () => Navigator.pop(context, chosen),
+                    child: const Text('Use numbers'),
+                  ),
+                ],
+              ),
+        ),
   );
 }
 
@@ -529,6 +631,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
     if (selection == null) return null;
     return learner.copyWith(
       tables: {...learner.tables, learner.topic.name: selection},
+      numbers: {...learner.numbers}..remove(learner.topic.name),
     );
   }
 
@@ -551,6 +654,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                     tenMinutes: false,
                     ranges: {},
                     tables: {},
+                    numbers: {},
                   ),
                 ),
           ),
@@ -582,6 +686,7 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
             ? requestedRange
             : 1;
     final tables = full ? learner.tablesFor(learner.topic) : <int>{};
+    final numbers = learner.numbersFor(learner.topic);
     final minutes =
         learner.selfPaced
             ? 0
@@ -621,13 +726,17 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Range'),
           subtitle: Text(
-            tables.isEmpty ? learner.topic.ranges[range] : 'Custom tables',
+            numbers.isNotEmpty
+                ? numbersLabel(numbers)
+                : tables.isEmpty
+                ? learner.topic.ranges[range]
+                : 'Custom tables',
           ),
           trailing: const Icon(Icons.chevron_right),
           onTap:
               busy
                   ? null
-                  : () => choose(
+                  : () => choose<int>(
                     'Range',
                     {
                       for (var i = 0; i < learner.topic.ranges.length; i++)
@@ -637,16 +746,32 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                             canOfferPaid)
                           i: learner.topic.ranges[i],
                     },
-                    tables.isEmpty ? range : -1,
-                    (value) => learner.copyWith(
-                      ranges: {...learner.ranges, learner.topic.name: value},
-                      tables: {...learner.tables}..remove(learner.topic.name),
-                    ),
+                    tables.isEmpty && numbers.isEmpty ? range : -1,
+                    learner.withRange,
                     locked:
                         full || learner.topic.supportsTableSelection
                             ? const {}
                             : const {2},
                   ),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Choose Specific Numbers'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap:
+              busy
+                  ? null
+                  : () async {
+                    final selected = await pickPracticeNumbers(
+                      context,
+                      learner.topic,
+                      numbers,
+                    );
+                    if (mounted && selected != null) {
+                      await saveChoice(learner.withNumbers(selected));
+                    }
+                  },
         ),
         if (learner.topic.supportsTableSelection && (full || canOfferPaid)) ...[
           const Divider(height: 1),
@@ -709,7 +834,8 @@ class _PracticeDefaultsPanelState extends State<PracticeDefaultsPanel> {
                 learner.selfPaced ||
                 learner.tenMinutes ||
                 learner.ranges.values.any((value) => value != 0) ||
-                learner.tables.isNotEmpty))
+                learner.tables.isNotEmpty ||
+                learner.numbers.isNotEmpty))
           Padding(
             padding: const EdgeInsets.only(top: 16),
             child: TextButton(

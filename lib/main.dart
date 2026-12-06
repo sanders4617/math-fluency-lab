@@ -90,14 +90,13 @@ extension TopicProblems on Topic {
 
 enum QuestionStyle {
   facts('Fill in the answer'),
-  missing('Find the Missing Number'),
-  algebra('Find x');
+  missing('Find the Missing Number');
 
   const QuestionStyle(this.label);
   final String label;
 
   static QuestionStyle read(Object? value) =>
-      values.where((style) => style.name == value).firstOrNull ?? facts;
+      value == 'missing' || value == 'algebra' ? missing : facts;
 }
 
 enum EquationPosition { left, right, result }
@@ -145,38 +144,72 @@ class PracticeQuestion {
       missing == EquationPosition.result
           ? '$left $operator $right'
           : equation('□');
+
+  String keyFor(QuestionStyle style) =>
+      style == QuestionStyle.facts ? key : equation('□');
+}
+
+Iterable<(int, String, int, int)> practiceEquations(
+  Topic topic,
+  int range,
+  Set<int> tables,
+  Set<int> numbers,
+) sync* {
+  if (numbers.isNotEmpty) {
+    for (final a in numbers) {
+      for (final b in numbers) {
+        switch (topic) {
+          case Topic.addition:
+            yield (a, '+', b, a + b);
+          case Topic.subtraction:
+            if (a >= b) yield (a, '−', b, a - b);
+          case Topic.multiplication:
+            yield (a, '×', b, a * b);
+          case Topic.division:
+            yield (a * b, '÷', a, b);
+        }
+      }
+    }
+    return;
+  }
+  for (final (prompt, result) in topic.pool(tables.isEmpty ? range : 2)) {
+    final [a, operator, b] = prompt.split(' ');
+    final left = int.parse(a), right = int.parse(b);
+    if (tables.isEmpty ||
+        tables.contains(topic == Topic.division ? right : left)) {
+      yield (left, operator, right, result);
+    }
+  }
 }
 
 List<PracticeQuestion> practiceQuestions(
   Topic topic,
   int range,
   Set<int> tables,
-  QuestionStyle style,
-) {
-  final questions = <String, PracticeQuestion>{};
-  for (final (prompt, result) in topic.pool(tables.isEmpty ? range : 2)) {
-    final [a, operator, b] = prompt.split(' ');
-    final left = int.parse(a), right = int.parse(b);
-    if (tables.isNotEmpty &&
-        !tables.contains(topic == Topic.division ? right : left)) {
-      continue;
-    }
-    final positions =
-        style == QuestionStyle.facts
-            ? [EquationPosition.result]
-            : [EquationPosition.left, EquationPosition.right];
+  QuestionStyle style, {
+  Set<int> numbers = const {},
+}) {
+  final questions = <PracticeQuestion>[];
+  for (final (left, operator, right, result) in practiceEquations(
+    topic,
+    range,
+    tables,
+    topic.validNumbers(numbers),
+  )) {
+    final positions = [
+      if (style == QuestionStyle.facts ||
+          (operator == '×' && left == 0 && right == 0))
+        EquationPosition.result
+      else ...[
+        if (operator != '×' || right != 0) EquationPosition.left,
+        if (operator != '×' || left != 0) EquationPosition.right,
+      ],
+    ];
     for (final position in positions) {
-      final question = PracticeQuestion(
-        left,
-        operator,
-        right,
-        result,
-        position,
-      );
-      questions[question.key] = question;
+      questions.add(PracticeQuestion(left, operator, right, result, position));
     }
   }
-  return questions.values.toList();
+  return questions;
 }
 
 class FluencyApp extends StatelessWidget {
@@ -239,7 +272,8 @@ class _PracticeFlowState extends State<PracticeFlow>
   Duration problemStarted = Duration.zero;
   bool timingEligible = true;
   int range = 0, minutes = 5;
-  Set<int> selectedTables = {};
+  Set<int> selectedTables = {}, selectedNumbers = {};
+  static const xIntroductionQuestion = 4;
   Duration get length => Duration(minutes: minutes);
   int? reviewLength;
   String get lengthLabel =>
@@ -257,6 +291,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     Topic focus,
     int selectedRange, {
     Set<int> tables = const {},
+    Set<int> numbers = const {},
     QuestionStyle questionStyle = QuestionStyle.facts,
   }) {
     final keys = {
@@ -265,8 +300,9 @@ class _PracticeFlowState extends State<PracticeFlow>
         selectedRange,
         tables,
         questionStyle,
+        numbers: numbers,
       ))
-        question.key,
+        question.keyFor(questionStyle),
     };
     return ProgressReport(
       history,
@@ -280,12 +316,18 @@ class _PracticeFlowState extends State<PracticeFlow>
     );
   }
 
-  ProgressReport get report =>
-      reportFor(topic, range, tables: selectedTables, questionStyle: style);
+  ProgressReport get report => reportFor(
+    topic,
+    range,
+    tables: selectedTables,
+    numbers: selectedNumbers,
+    questionStyle: style,
+  );
   Set<int> tablesFor(Topic focus) =>
       access.full && focus.supportsTableSelection
           ? currentLearner?.tablesFor(focus) ?? {}
           : {};
+  Set<int> numbersFor(Topic focus) => currentLearner?.numbersFor(focus) ?? {};
   int rangeFor(Topic focus) =>
       availableRange(focus, currentLearner?.rangeFor(focus) ?? 0);
   int availableRange(Topic focus, int requested) =>
@@ -293,8 +335,12 @@ class _PracticeFlowState extends State<PracticeFlow>
           ? requested
           : min(requested, 1);
 
-  String scope(Topic focus, int range, Set<int> tables) =>
-      tables.isEmpty ? focus.ranges[range] : focus.tablesLabel(tables);
+  String scope(Topic focus, int range, Set<int> tables, Set<int> numbers) =>
+      numbers.isNotEmpty
+          ? numbersLabel(numbers)
+          : tables.isEmpty
+          ? focus.ranges[range]
+          : focus.tablesLabel(tables);
 
   List<Learner> get currentProfiles => [
     for (final profile in profiles)
@@ -322,6 +368,7 @@ class _PracticeFlowState extends State<PracticeFlow>
         access.full && topic.supportsTableSelection
             ? active?.tablesFor(topic) ?? {}
             : {};
+    selectedNumbers = active?.numbersFor(topic) ?? {};
     history
       ..clear()
       ..addAll(active?.history ?? []);
@@ -392,9 +439,14 @@ class _PracticeFlowState extends State<PracticeFlow>
 
   void preparePractice(List<String> focusedFacts) {
     final recommendation = report;
-    sessionPool = practiceQuestions(topic, range, selectedTables, style)
-      ..shuffle(random);
-    sessionFacts = {for (final fact in sessionPool) fact.key: fact};
+    sessionPool = practiceQuestions(
+      topic,
+      range,
+      selectedTables,
+      style,
+      numbers: selectedNumbers,
+    )..shuffle(random);
+    sessionFacts = {for (final fact in sessionPool) fact.keyFor(style): fact};
     sessionReview =
         focusedFacts.isEmpty
             ? recommendation.reviewExamples.toList()
@@ -405,13 +457,15 @@ class _PracticeFlowState extends State<PracticeFlow>
             : null;
     if (reviewLength != null || style != QuestionStyle.facts) selfPaced = true;
     sessionPool.sort(
-      (a, b) => (recommendation.counts[a.key] ?? 0).compareTo(
-        recommendation.counts[b.key] ?? 0,
+      (a, b) => (recommendation.counts[a.keyFor(style)] ?? 0).compareTo(
+        recommendation.counts[b.keyFor(style)] ?? 0,
       ),
     );
     familiar =
         sessionPool
-            .where((fact) => recommendation.familiar.contains(fact.key))
+            .where(
+              (fact) => recommendation.familiar.contains(fact.keyFor(style)),
+            )
             .toList();
   }
 
@@ -434,17 +488,19 @@ class _PracticeFlowState extends State<PracticeFlow>
       }
     }
     bool unplayed(PracticeQuestion item) =>
-        item.key != previous && !submitted.contains(item.key);
+        item.keyFor(style) != previous &&
+        !submitted.contains(item.keyFor(style));
     if (reviewLength != null || attempts.length % 3 == 2) {
       final known = familiar.where(unplayed).firstOrNull;
       if (known != null) return known;
     }
-    return sessionPool.where(unplayed).firstOrNull ??
-        sessionPool
-            .where((fact) => fact.key != previous)
-            .elementAt(
-              random.nextInt(sessionPool.length - (previous == null ? 0 : 1)),
-            );
+    final unplayedQuestion = sessionPool.where(unplayed).firstOrNull;
+    if (unplayedQuestion != null) return unplayedQuestion;
+    final alternatives =
+        sessionPool.where((fact) => fact.keyFor(style) != previous).toList();
+    return alternatives.isEmpty
+        ? sessionPool.first
+        : alternatives[random.nextInt(alternatives.length)];
   }
 
   Future<void> writes = Future<void>.value();
@@ -499,6 +555,9 @@ class _PracticeFlowState extends State<PracticeFlow>
           range = pending['range'] as int? ?? range;
           selectedTables =
               (pending['tables'] as List? ?? []).cast<int>().toSet();
+          selectedNumbers = topic.validNumbers(
+            (pending['numbers'] as List? ?? []).whereType<int>(),
+          );
           history.add(recovered);
           partial = true;
           screen = Screen.result;
@@ -546,6 +605,7 @@ class _PracticeFlowState extends State<PracticeFlow>
     'minutes': minutes,
     'range': range,
     'tables': selectedTables.toList(),
+    if (selectedNumbers.isNotEmpty) 'numbers': selectedNumbers.toList(),
     'seconds': activeTime.elapsed.inSeconds,
     'partial': early,
     'attempts': List.of(attempts),
@@ -601,6 +661,7 @@ class _PracticeFlowState extends State<PracticeFlow>
             access.full && topic.supportsTableSelection
                 ? override.tablesFor(topic)
                 : {};
+        selectedNumbers = override.numbersFor(topic);
       }
       style = questionStyle;
       draft = originalDraft = null;
@@ -721,14 +782,17 @@ class _PracticeFlowState extends State<PracticeFlow>
                           focus,
                           rangeFor(focus),
                           tables: tablesFor(focus),
+                          numbers: numbersFor(focus),
                         );
                       },
                       rangeFor: (name) {
                         final focus = Topic.values.byName(name);
-                        final tables = tablesFor(focus);
-                        return tables.isEmpty
-                            ? focus.ranges[rangeFor(focus)]
-                            : focus.tablesLabel(tables);
+                        return scope(
+                          focus,
+                          rangeFor(focus),
+                          tablesFor(focus),
+                          numbersFor(focus),
+                        );
                       },
                       onStartTopic: (name) {
                         progressChoice = currentLearner?.copyWith(
@@ -797,7 +861,7 @@ class _PracticeFlowState extends State<PracticeFlow>
         selfPaced || MediaQuery.of(context).accessibleNavigation;
     setState(() {
       attempts.add({
-        'prompt': problem.key,
+        'prompt': problem.keyFor(style),
         'answer': int.parse(input),
         'correct': correct,
         if (timingEligible && !manualFeedback)
@@ -812,8 +876,8 @@ class _PracticeFlowState extends State<PracticeFlow>
               : 'The answer is ${problem.answer}. Think: $hint.';
       if (!correct &&
           reviewLength == null &&
-          !sessionReview.contains(problem.key)) {
-        sessionReview.add(problem.key);
+          !sessionReview.contains(problem.keyFor(style))) {
+        sessionReview.add(problem.keyFor(style));
       }
       if (!manualFeedback) {
         feedbackEnd =
@@ -838,7 +902,7 @@ class _PracticeFlowState extends State<PracticeFlow>
       return;
     }
     setState(() {
-      problem = nextProblem(previous: problem.key);
+      problem = nextProblem(previous: problem.keyFor(style));
       problemStarted = activeTime.elapsed;
       timingEligible = true;
       input = '';
@@ -983,7 +1047,6 @@ class _PracticeFlowState extends State<PracticeFlow>
       QuestionStyle.facts =>
         '${sample.left} ${sample.operator} ${sample.right} = □',
       QuestionStyle.missing => sample.equation('□'),
-      QuestionStyle.algebra => sample.equation('x'),
     };
   }
 
@@ -1009,7 +1072,9 @@ class _PracticeFlowState extends State<PracticeFlow>
                       else
                         StatefulBuilder(
                           builder: (context, update) {
-                            (int, Set<int>) progressScope(Topic focus) {
+                            (int, Set<int>, Set<int>) progressScope(
+                              Topic focus,
+                            ) {
                               final latest =
                                   history.reversed
                                       .where(
@@ -1023,7 +1088,11 @@ class _PracticeFlowState extends State<PracticeFlow>
                                       )
                                       .firstOrNull;
                               if (latest == null) {
-                                return (rangeFor(focus), tablesFor(focus));
+                                return (
+                                  rangeFor(focus),
+                                  tablesFor(focus),
+                                  numbersFor(focus),
+                                );
                               }
                               return (
                                 availableRange(
@@ -1039,18 +1108,25 @@ class _PracticeFlowState extends State<PracticeFlow>
                                         )
                                         .toSet()
                                     : <int>{},
+                                focus.validNumbers(
+                                  (latest['numbers'] as List? ?? [])
+                                      .whereType<int>(),
+                                ),
                               );
                             }
 
                             ProgressReport reportForName(String name) {
                               final focus = Topic.values.byName(name);
-                              final (selectedRange, tables) = progressScope(
-                                focus,
-                              );
+                              final (
+                                selectedRange,
+                                tables,
+                                numbers,
+                              ) = progressScope(focus);
                               return reportFor(
                                 focus,
                                 selectedRange,
                                 tables: tables,
+                                numbers: numbers,
                                 questionStyle: filter,
                               );
                             }
@@ -1060,9 +1136,11 @@ class _PracticeFlowState extends State<PracticeFlow>
                               List<String> facts = const [],
                             ]) {
                               final focus = Topic.values.byName(name);
-                              final (selectedRange, tables) = progressScope(
-                                focus,
-                              );
+                              final (
+                                selectedRange,
+                                tables,
+                                numbers,
+                              ) = progressScope(focus);
                               Navigator.pop(routeContext);
                               start(
                                 override: profile.copyWith(
@@ -1074,6 +1152,10 @@ class _PracticeFlowState extends State<PracticeFlow>
                                   tables: {
                                     ...profile.tables,
                                     name: tables.toList(),
+                                  },
+                                  numbers: {
+                                    ...profile.numbers,
+                                    name: numbers.toList(),
                                   },
                                 ),
                                 questionStyle: filter,
@@ -1123,8 +1205,14 @@ class _PracticeFlowState extends State<PracticeFlow>
                                     final (
                                       selectedRange,
                                       tables,
+                                      numbers,
                                     ) = progressScope(focus);
-                                    return scope(focus, selectedRange, tables);
+                                    return scope(
+                                      focus,
+                                      selectedRange,
+                                      tables,
+                                      numbers,
+                                    );
                                   },
                                   topics: {
                                     for (final focus in Topic.values)
@@ -1170,7 +1258,7 @@ class _PracticeFlowState extends State<PracticeFlow>
                     topic.label,
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
-                  Text(scope(topic, range, selectedTables)),
+                  Text(scope(topic, range, selectedTables, selectedNumbers)),
                   Text(lengthLabel),
                   gap(),
                   action('Start Practice', busy ? null : start),
@@ -1206,6 +1294,7 @@ class _PracticeFlowState extends State<PracticeFlow>
         final focus = choice.topic;
         final selectedRange = availableRange(focus, choice.rangeFor(focus));
         final tables = access.full ? choice.tablesFor(focus) : <int>{};
+        final numbers = choice.numbersFor(focus);
         final paced = draftStyle != QuestionStyle.facts || choice.selfPaced;
         final duration = access.full && choice.tenMinutes ? 10 : 5;
         return [
@@ -1249,7 +1338,7 @@ class _PracticeFlowState extends State<PracticeFlow>
             ),
           gap(12),
           Text(
-            '${scope(focus, selectedRange, tables)} · '
+            '${scope(focus, selectedRange, tables, numbers)} · '
             '${paced ? '$defaultLength questions' : '$duration minutes'}',
           ),
           gap(8),
@@ -1278,36 +1367,65 @@ class _PracticeFlowState extends State<PracticeFlow>
           ),
           if (showPracticeOptions) ...[
             DropdownButtonFormField<int>(
-              key: ValueKey((focus, selectedRange, tables.isNotEmpty)),
-              value: tables.isEmpty ? selectedRange : -1,
+              isExpanded: true,
+              key: ValueKey((
+                focus,
+                selectedRange,
+                tables.isNotEmpty,
+                numbers.isNotEmpty,
+              )),
+              value: tables.isEmpty && numbers.isEmpty ? selectedRange : -1,
               decoration: const InputDecoration(labelText: 'Number range'),
               items: [
-                if (tables.isNotEmpty)
+                if (tables.isNotEmpty || numbers.isNotEmpty)
                   DropdownMenuItem(
                     value: -1,
-                    child: Text(focus.tablesLabel(tables)),
+                    child: Text(
+                      numbers.isNotEmpty
+                          ? 'Specific numbers'
+                          : focus.tablesLabel(tables),
+                    ),
                   ),
                 for (var i = 0; i < focus.ranges.length; i++)
                   if (availableRange(focus, i) == i)
-                    DropdownMenuItem(value: i, child: Text(focus.ranges[i])),
+                    DropdownMenuItem(
+                      value: i,
+                      child: Text(
+                        focus.ranges[i],
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
               ],
               onChanged:
                   busy
                       ? null
                       : (value) {
                         if (value == null || value == -1) return;
-                        setState(
-                          () =>
-                              draft = choice.copyWith(
-                                ranges: {...choice.ranges, focus.name: value},
-                                tables: {...choice.tables}..remove(focus.name),
-                              ),
+                        setState(() => draft = choice.withRange(value));
+                      },
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Choose Specific Numbers'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap:
+                  busy
+                      ? null
+                      : () async {
+                        final selected = await pickPracticeNumbers(
+                          context,
+                          focus,
+                          numbers,
                         );
+                        if (mounted && selected != null) {
+                          setState(() => draft = choice.withNumbers(selected));
+                        }
                       },
             ),
             if (draftStyle == QuestionStyle.facts) ...[
               gap(),
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 value:
                     choice.selfPaced
                         ? 0
@@ -1316,7 +1434,10 @@ class _PracticeFlowState extends State<PracticeFlow>
                 items: [
                   const DropdownMenuItem(
                     value: 0,
-                    child: Text('10 questions · At your pace'),
+                    child: Text(
+                      '10 questions · At your pace',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   const DropdownMenuItem(
                     value: 5,
@@ -1377,6 +1498,10 @@ class _PracticeFlowState extends State<PracticeFlow>
           tables: {
             ...?currentLearner?.tables,
             topic.name: selectedTables.toList(),
+          },
+          numbers: {
+            ...?currentLearner?.numbers,
+            topic.name: selectedNumbers.toList(),
           },
         );
         return [
@@ -1448,10 +1573,9 @@ class _PracticeFlowState extends State<PracticeFlow>
                 ? attempts.length / target
                 : activeTime.elapsedMilliseconds / length.inMilliseconds;
         final compact = MediaQuery.sizeOf(context).height < 720;
-        final blank =
-            input.isNotEmpty
-                ? input
-                : (style == QuestionStyle.algebra ? 'x' : '□');
+        final useX =
+            style == QuestionStyle.missing && number >= xIntroductionQuestion;
+        final blank = input.isNotEmpty ? input : (useX ? 'x' : '□');
         final equation = problem.equation(
           feedback == null ? blank : '${problem.answer}',
         );
@@ -1499,8 +1623,10 @@ class _PracticeFlowState extends State<PracticeFlow>
               liveRegion: true,
               child: Text(
                 feedback ??
-                    (style == QuestionStyle.algebra
-                        ? 'What number is x?'
+                    (useX
+                        ? (number == xIntroductionQuestion
+                            ? 'x is another way to show the missing number. Type its value.'
+                            : 'What number is x?')
                         : 'Type the missing number.'),
                 textAlign: TextAlign.center,
               ),

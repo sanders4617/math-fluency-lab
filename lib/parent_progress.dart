@@ -226,8 +226,7 @@ class _ParentProgressState extends State<ParentProgress> {
             : ' · ${other[0].toUpperCase()}${other.substring(1)}';
     final partial = session['partial'] == true ? ' · Partial' : '';
     final style = switch (session['style']) {
-      'algebra' => ' · Find x',
-      'missing' => ' · Missing numbers',
+      'algebra' || 'missing' => ' · Missing numbers',
       _ => '',
     };
     final focused = session['reviewLength'] is int ? ' · Focused review' : '';
